@@ -5,13 +5,14 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { promisify } from "node:util";
+import { promisify, stripVTControlCharacters } from "node:util";
 import { snapshotFiles } from "../dist/packages/harness/files.js";
 import { createSession } from "../dist/packages/harness/index.js";
 import { createModels } from "@earendil-works/pi-ai";
 import { connect, selection, router } from "../dist/packages/harness/providers.js";
 import { dots, dotsProvider } from "../dist/packages/provider-dots/index.js";
 import { banner } from "../dist/apps/cli/banner.js";
+import { runTui } from "../dist/apps/cli/tui.js";
 
 const cli = process.versions.bun
   ? ["--no-env-file", "apps/cli/main.ts"]
@@ -42,6 +43,7 @@ async function mock(t, reply) {
       res.write("data: " + JSON.stringify({ id: "response", choices }) + "\n\n");
     };
     const path = reply(requests.length);
+    if (path === undefined) return; // Hold the connection open for cancellation.
     send({ role: "assistant" });
     if (path) {
       send({ tool_calls: [{ index: 0, id: "call_" + requests.length, type: "function",
@@ -54,10 +56,60 @@ async function mock(t, reply) {
     res.end("data: [DONE]\n\n");
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => server.close());
+  t.after(() => { server.closeAllConnections(); server.close(); });
   const config = { model: "dots3-note-prev", baseUrl: "http://127.0.0.1:" + server.address().port + "/v1" };
   return { requests, config };
 }
+
+test("TUI completes commands, cancels a turn and streams the next turn with tools", { timeout: 10000 }, async t => {
+  const started = Promise.withResolvers();
+  const { requests, config } = await mock(t, n => {
+    if (n === 1) return started.resolve();
+    return n === 2 && "package.json";
+  });
+  const agent = await createSession(".", ["package.json"], config);
+  let output = "";
+  const terminal = {
+    columns: 80, rows: 24, kittyProtocolActive: false,
+    start(input) { this.input = input; },
+    stop() { this.stopped = true; },
+    hideCursor() {}, showCursor() {},
+    write(data) { output += stripVTControlCharacters(data); },
+  };
+  const session = runTui(agent, terminal);
+  t.after(async () => {
+    if (!terminal.stopped) terminal.input("\x03");
+    await session;
+  });
+  const type = text => { for (const key of text) terminal.input(key); };
+  async function displayed(text) {
+    const deadline = Date.now() + 3000;
+    while (!output.includes(text)) {
+      assert.ok(Date.now() < deadline, "Missing display text: " + text);
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    output = "";
+  }
+  await displayed(config.model);
+  type("/");
+  await displayed("Show commands and shortcuts");
+  type("help\r");
+  await displayed("Enter send");
+  type("wait\r");
+  await started.promise;
+  type("\x1b");
+  await displayed("Cancelled");
+  type("你好\ninspect\r");
+  await displayed("hello world");
+  assert.equal(requests.length, 3);
+  assert.match(JSON.stringify(requests[1].body.messages), /你好\\ninspect/);
+  assert.equal(requests[2].body.messages.at(-1).role, "tool");
+  type("/clear\r");
+  assert.deepEqual(agent.state.messages.map(m => m.role), ["system"]);
+  type("/exit\r");
+  await session;
+  assert.ok(terminal.stopped);
+});
 
 test("CLI streams a response after a structured tool call", async t => {
   const { requests, config } = await mock(t, n => n === 1 && "package.json");

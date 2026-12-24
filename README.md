@@ -31,6 +31,16 @@ The default model is Dots3-Note Preview on the [Dots API](https://dots.ai/platfo
 pnpm start --read package.json -p "Which dependencies power the agent?"
 ```
 
+## Interactive terminal
+
+Run `pnpm start` after building, or `pnpm dev` with Bun. The terminal UI streams Markdown, shows file tool activity, and tracks token usage reported by the model.
+
+Type `/` to browse commands. Use `/model` to inspect the current model and context limit, `/clear` to reset the conversation while keeping the selected files, and `/help` for shortcuts.
+
+Press Enter to send, Ctrl+J to insert a newline, and ↑ to recall a prompt. If your terminal maps Ctrl+J to Enter, type `\` before Enter to insert a newline. Esc cancels the current response and keeps the session open.
+
+One-shot prompts and `-p` stream plain text. Interactive sessions use a line prompt when `TERM=dumb` or output is redirected.
+
 ## Configuration
 
 Run `pnpm start config` for interactive selection. The examples below select a model for future sessions. With Bun, replace `pnpm start` with `pnpm dev`. With a standalone installation, use `dots-code`.
@@ -92,7 +102,7 @@ Both test commands use local mock servers. The standalone CLI runs without Node.
 
 ## Technical references
 
-- [CLI](apps/cli/main.ts) handles arguments, terminal input and streaming output.
+- [CLI](apps/cli/main.ts) handles arguments and one-shot output. The [interactive UI](apps/cli/tui.ts) uses Pi TUI.
 - [Harness](packages/harness/index.ts) manages Pi sessions and [file tools](packages/harness/files.ts).
 - [Provider selection](packages/harness/providers.ts) routes requests to the [Dots provider](packages/provider-dots/index.ts), Pi OpenRouter, or a custom server.
 - [Pi](https://github.com/earendil-works/pi) and [Dots model card](https://huggingface.co/dots-studio/dots3-note-prev)

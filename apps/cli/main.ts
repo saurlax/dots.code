@@ -61,7 +61,8 @@ async function chat(words: string[], options: { print?: string; read?: string[] 
   const prompt = options.print ?? (words.length ? words.join(" ") : undefined);
   if (prompt !== undefined && !prompt.trim()) program.error("error: empty prompt");
   if (prompt === undefined && !process.stdin.isTTY) program.help({ error: true });
-  if (prompt === undefined && process.stdout.isTTY) {
+  const interactive = prompt === undefined && process.stdout.isTTY && process.env.TERM !== "dumb";
+  if (prompt === undefined && !interactive && process.stdout.isTTY) {
     const { columns, rows } = process.stdout;
     const title = banner(columns, rows, process.env.TERM === "dumb");
     if (title) console.log(title + "\n");
@@ -72,6 +73,10 @@ async function chat(words: string[], options: { print?: string; read?: string[] 
     http.setGlobalProxyFromEnv();
   }
   const agent = await createSession(process.cwd(), options.read ?? [], config);
+  if (interactive) {
+    const { runTui } = await import("./tui.js");
+    return runTui(agent);
+  }
   agent.subscribe(event => {
     if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
       process.stdout.write(stripVTControlCharacters(event.assistantMessageEvent.delta));
