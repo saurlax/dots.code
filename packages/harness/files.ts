@@ -11,7 +11,7 @@ export async function snapshotFiles(root: string, paths: string[]): Promise<Agen
   const files = new Map<string, string>();
   for (const path of paths) {
     const target = await realpath(resolve(workspace, path));
-    if (/[\\/]\.dots[\\/]auth\.json$/i.test(target)) {
+    if (/[\\/]\.env$/i.test(target) || /[\\/]\.dots[\\/]auth\.json$/i.test(target)) {
       throw new Error("Cannot share Dots Code credentials.");
     }
     const name = relative(workspace, target);

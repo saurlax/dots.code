@@ -8,12 +8,27 @@ import { test } from "node:test";
 import { promisify } from "node:util";
 import { snapshotFiles } from "../dist/packages/harness/files.js";
 import { createSession } from "../dist/packages/harness/index.js";
-import { dotsProvider } from "../dist/packages/provider-dots/index.js";
+import { createModels } from "@earendil-works/pi-ai";
+import { connect, selection, router } from "../dist/packages/harness/providers.js";
+import { dots, dotsProvider } from "../dist/packages/provider-dots/index.js";
+import { banner } from "../dist/apps/cli/banner.js";
 
 const cli = process.versions.bun
   ? ["--no-env-file", "apps/cli/main.ts"]
   : ["dist/apps/cli/main.js"];
 const run = promisify(execFile);
+
+test("startup art fits the terminal and matches the published text versions", async () => {
+  for (const [name, plain] of [["terminal", false], ["ascii", true]]) {
+    const art = await readFile("assets/brand/" + name + ".txt", "utf8");
+    assert.equal(banner(80, 24, plain), art.trimEnd().replaceAll("\r\n", "\n"));
+  }
+  assert.match(banner(48, 24, false), /██  ██/);
+  assert.match(banner(90, 24, true), /^[ -~\n]+$/);
+  for (const columns of [8, 10, 17, 18, 40, 79, 80]) {
+    for (const line of banner(columns, 24, false).split("\n")) assert.ok(line.length < columns);
+  }
+});
 
 async function mock(t, reply) {
   const requests = [];
@@ -114,20 +129,58 @@ test("CLI generates scoped help and suggests corrections before reading config",
     error.code === 1 && !error.stderr.includes("unexpected") && /stdin/.test(error.stderr));
 });
 
-test("model catalog works offline and configuration is required for prompts", async t => {
-  const { invoke } = await profile(t);
+test("Dots is the default and the CLI can switch providers without stale presets", async t => {
+  const { home, invoke } = await profile(t);
   const { stdout } = await invoke("models");
-  assert.match(stdout, /dots3-note-prev-fp8/);
-  assert.match(stdout, /dots-studio\/dots-3-note-preview/);
-  await assert.rejects(invoke("-p", "hello"), /config first/);
+  assert.match(stdout, /dots3-note-prev/);
+  assert.equal(stdout.trim().split("\n").length, 1);
+  await assert.rejects(invoke("-p", "hello"), /login/);
   await assert.rejects(invoke("config", "--model", "m", "--base-url", "http://example.org"), /HTTPS/);
-  assert.throws(() => dotsProvider({ model: "m", baseUrl: "https://openrouter.ai/api/v1" }), /login/);
+  assert.match((await invoke("models", "openrouter", "openrouter/free")).stdout, /openrouter\/free/);
+  await invoke("config", "--provider", "openrouter", "--model", "openrouter/free");
+  const saved = async () => JSON.parse(await readFile(join(home, ".dots/config.json"), "utf8"));
+  assert.deepEqual(await saved(), { model: "openrouter/free", baseUrl: router.baseUrl });
+  await writeFile(join(home, ".env"), "DOTS_API_KEY=home-test\n");
+  await assert.rejects(snapshotFiles(home, [".env"]), /credentials/);
+  await assert.rejects(invoke("-p", "hello"), /login for openrouter/);
+  await assert.rejects(invoke("config", "--provider", "openrouter", "--model", "missing/id"), /Unknown OpenRouter/);
+  assert.equal((await saved()).model, "openrouter/free");
+  await invoke("config", "--provider", "dots");
+  assert.deepEqual(await saved(), dots);
+});
+
+test("Pi can register Dots alongside OpenRouter and send provider-specific headers", async () => {
+  const registry = createModels();
+  registry.setProvider(dotsProvider());
+  registry.setProvider(router);
+  for (const config of [dots, selection("openrouter", "openrouter/free")]) {
+    const { provider, model, apiKey } = connect({ ...config, apiKey: "test-only" });
+    assert.equal(registry.getModel(provider.id, config.model).api, model.api);
+    let request;
+    const stream = provider.streamSimple(model, {
+      messages: [{ role: "user", content: "test", timestamp: 1 }],
+    }, {
+      apiKey,
+      fetch: async (url, init) => {
+        request = new Request(url, init);
+        const choices = [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: "stop" }];
+        return new Response("data: " + JSON.stringify({ choices }) + "\n\ndata: [DONE]\n\n",
+          { headers: { "content-type": "text/event-stream" } });
+      },
+    });
+    assert.equal((await stream.result()).stopReason, "stop");
+    assert.equal(request.url, config.baseUrl + "/chat/completions");
+    assert.equal(request.headers.get("api-key"), config === dots ? "test-only" : null);
+    assert.equal(request.headers.get("authorization"), config === dots ? null : "Bearer test-only");
+    if (config === dots) assert.equal(request.redirect, "error");
+  }
 });
 
 test("login isolates keys by API root, including paths on the same host", async t => {
   const { home, invoke } = await profile(t);
   const { requests, config } = await mock(t, () => false);
-  const select = url => invoke("config", "--model", config.model, "--base-url", url);
+  await writeFile(join(home, ".env"), "DOTS_API_KEY=home-test\n");
+  const select = url => invoke("config", "--provider", "custom", "--model", config.model, "--base-url", url);
   for (const [url, value] of [[config.baseUrl + "/", "first-test"], [config.baseUrl + "/other", "second-test"]]) {
     await select(url);
     const result = invoke("login");

@@ -1,4 +1,9 @@
-# Dots Code
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-dark.svg">
+    <img src="assets/brand/logo.svg" width="510" alt="Dots Code">
+  </picture>
+</h1>
 
 [![Node.js 24+](https://img.shields.io/badge/Node.js-24%2B-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org/en/download)
 [![pnpm 11.25.0](https://img.shields.io/badge/pnpm-11.25.0-F69220?logo=pnpm&logoColor=white)](https://pnpm.io/installation)
@@ -20,43 +25,53 @@ pnpm start models
 pnpm start
 ```
 
-On first launch, choose a preset or type `custom`. Confirm the model ID and API base URL used by your server. OpenRouter prompts for a key before opening the chat. Use `/exit` to quit or Ctrl+C to cancel and exit.
-
-For a local server that exposes `dots3-note-prev`, configure it once and run a single prompt.
+The default model is Dots3-Note Preview on the [Dots API](https://dots.ai/platform/docs). Run `pnpm start login` to save a key or use an existing `DOTS_API_KEY` entry in `~/.env`. Use `/exit` to quit or Ctrl+C to cancel and exit.
 
 ```sh
-pnpm start config --model dots3-note-prev --base-url http://127.0.0.1:8000/v1
 pnpm start --read package.json -p "Which dependencies power the agent?"
 ```
 
 ## Configuration
 
-Use `pnpm start` in the checkout or `dots-code` with the standalone CLI on your PATH.
+Run `pnpm start config` for interactive selection. The examples below select a model for future sessions. With Bun, replace `pnpm start` with `pnpm dev`. With a standalone installation, use `dots-code`.
 
-| Command | Purpose |
-| --- | --- |
-| `dots-code --help` | Show commands and chat options |
-| `dots-code help config` | Show options for configuring a server |
-| `dots-code models` | List bundled presets offline |
-| `dots-code config` | Select a preset or configure a custom Chat Completions endpoint |
-| `dots-code login` | Enter or replace the key for the selected API root. Input is hidden. |
+### Dots Studio
 
-The presets cover [Dots3-Note Preview](https://huggingface.co/dots-studio/dots3-note-prev), [FP8](https://huggingface.co/dots-studio/dots3-note-prev-fp8), and [OpenRouter](https://openrouter.ai/dots-studio). Check your server's available IDs and support for streaming and structured tool calls. The self-hosted presets assume a running server at `http://127.0.0.1:8000/v1`.
-
-The CLI saves your selection in `~/.dots/config.json`. Use HTTPS for remote servers. Loopback servers also accept HTTP.
-
-```json
-{
-  "model": "dots-studio/dots3-note-prev",
-  "baseUrl": "http://127.0.0.1:8000/v1"
-}
+```sh
+pnpm start models
+pnpm start config --provider dots
 ```
 
-For authenticated endpoints, run `dots-code login` after configuration. Keys are stored in plaintext in `~/.dots/auth.json`, indexed by the full API root including the path. Switching back to a configured endpoint reuses its saved key. Keep this file private.
+The Dots provider uses `dots3-note-prev` at `https://note3-prev-api.askdiandian.com/v1`. It sends the key in the Dots `api-key` header.
+
+### OpenRouter
+
+```sh
+pnpm start models openrouter
+pnpm start models openrouter openrouter/free
+pnpm start config --provider openrouter --model openrouter/free
+pnpm start login
+```
+
+Pi's built-in OpenRouter provider supplies the offline chat model catalog and protocol settings. Use the exact ID from the first column. [Live availability and pricing](https://openrouter.ai/models) can change independently of the bundled catalog.
+
+### Custom endpoint
+
+```sh
+pnpm start config --provider custom --model local-model --base-url http://127.0.0.1:8000/v1
+```
+
+Supply the model ID and API root for an OpenAI-compatible Chat Completions server. Use HTTPS for remote servers. Loopback servers also accept HTTP. Run `pnpm start login` if the endpoint requires a key.
+
+### Local files
+
+The CLI stores the model ID and API root in `~/.dots/config.json`. Keys entered through `login` are saved in plaintext in `~/.dots/auth.json`, indexed by the full API root including the path. Switching back reuses the saved key.
+
+Only the official Dots endpoint falls back to `DOTS_API_KEY` in `~/.env` when it has no saved key. The CLI reads that entry without importing the file into the process environment or copying the key to the credential store.
 
 ## File access
 
-Repeat `--read FILE` to share multiple files. The CLI snapshots each approved UTF-8 file under the current directory at startup, up to 64 KiB per file. The model receives the approved names and can request their contents throughout the session. Select files suitable for sharing with your provider. Without this flag, the model has no file tools.
+Repeat `--read FILE` to share multiple files. The CLI excludes `.env` and `.dots/auth.json` from sharing. It snapshots each approved UTF-8 file under the current directory at startup, up to 64 KiB per file. The model receives the approved names and can request their contents throughout the session. Select files suitable for sharing with your provider. Without this flag, the model has no file tools.
 
 Each prompt allows up to eight model requests. Editing, shell execution, and persistent session resume are planned.
 
@@ -79,5 +94,5 @@ Both test commands use local mock servers. The standalone CLI runs without Node.
 
 - [CLI](apps/cli/main.ts) handles arguments, terminal input and streaming output.
 - [Harness](packages/harness/index.ts) manages Pi sessions and [file tools](packages/harness/files.ts).
-- [Provider](packages/provider-dots/index.ts) configures the Chat Completions adapter.
+- [Provider selection](packages/harness/providers.ts) routes requests to the [Dots provider](packages/provider-dots/index.ts), Pi OpenRouter, or a custom server.
 - [Pi](https://github.com/earendil-works/pi) and [Dots model card](https://huggingface.co/dots-studio/dots3-note-prev)

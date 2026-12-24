@@ -1,9 +1,9 @@
 import { Agent } from "@earendil-works/pi-agent-core";
-import { dotsProvider } from "../provider-dots/index.js";
+import { connect, type Connection } from "./providers.js";
 import { snapshotFiles } from "./files.js";
 
-export async function createSession(root: string, paths: string[], config: Parameters<typeof dotsProvider>[0]) {
-  const { model, api, key } = dotsProvider(config);
+export async function createSession(root: string, paths: string[], config: Connection) {
+  const { model, provider, apiKey } = connect(config);
   const tools = await snapshotFiles(root, paths);
   let requests = 0;
   const agent = new Agent({
@@ -14,7 +14,7 @@ export async function createSession(root: string, paths: string[], config: Param
     },
     streamFn: (_, context, options) => {
       if (++requests > 8) throw new Error("Reached the limit of 8 model requests per prompt.");
-      return api.streamSimple(model, context, { ...options, apiKey: key, timeoutMs: 120000 });
+      return provider.streamSimple(model, context, { ...options, apiKey, timeoutMs: 120000 });
     },
   });
   agent.subscribe(event => {

@@ -1,10 +1,13 @@
 #!/usr/bin/env node
+import http from "node:http";
 import { createInterface } from "node:readline/promises";
 import { stripVTControlCharacters } from "node:util";
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import pkg from "../../package.json" with { type: "json" };
 import { createSession } from "../../packages/harness/index.js";
 import { configure, listModels, loadConfig } from "./config.js";
+import { providers, selection } from "../../packages/harness/providers.js";
+import { banner } from "./banner.js";
 
 const program = new Command()
   .name(pkg.name)
@@ -23,17 +26,22 @@ const program = new Command()
   .action(chat);
 
 program.command("models")
-  .description("list bundled model presets offline")
+  .description("list Dots or search Pi's bundled OpenRouter catalog")
+  .argument("[provider]", "dots or openrouter", "dots")
+  .argument("[filter]", "match OpenRouter IDs or names", "")
   .action(listModels);
 
 program.command("config")
-  .description("choose a preset interactively or save both options to ~/.dots/config.json")
-  .option("--model <id>", "model ID served by the endpoint")
-  .option("--base-url <url>", "Chat Completions API root including the version path")
-  .action(async ({ model, baseUrl }, command: Command) => {
-    if (model === undefined && baseUrl === undefined) {
+  .description("select a provider and model in ~/.dots/config.json")
+  .addOption(new Option("--provider <name>", "provider").choices(providers))
+  .option("--model <id>", "OpenRouter or custom model ID")
+  .option("--base-url <url>", "custom Chat Completions API root including the version path")
+  .action(async ({ provider, model, baseUrl }, command: Command) => {
+    if (provider === undefined && model === undefined && baseUrl === undefined) {
       if (!process.stdin.isTTY) command.help({ error: true });
       await configure();
+    } else if (provider) {
+      await configure(selection(provider, model, baseUrl));
     } else {
       if (!model || !baseUrl) command.error("error: supply --model and --base-url together");
       await configure({ model, baseUrl });
@@ -53,8 +61,16 @@ async function chat(words: string[], options: { print?: string; read?: string[] 
   const prompt = options.print ?? (words.length ? words.join(" ") : undefined);
   if (prompt !== undefined && !prompt.trim()) program.error("error: empty prompt");
   if (prompt === undefined && !process.stdin.isTTY) program.help({ error: true });
+  if (prompt === undefined && process.stdout.isTTY) {
+    const { columns, rows } = process.stdout;
+    const title = banner(columns, rows, process.env.TERM === "dumb");
+    if (title) console.log(title + "\n");
+  }
   const config = await loadConfig(prompt === undefined ? "chat" : "print");
   if (!config) return;
+  if (!process.versions.bun && config.baseUrl.startsWith("https:") && typeof http.setGlobalProxyFromEnv === "function") {
+    http.setGlobalProxyFromEnv();
+  }
   const agent = await createSession(process.cwd(), options.read ?? [], config);
   agent.subscribe(event => {
     if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {

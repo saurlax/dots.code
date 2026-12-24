@@ -3,8 +3,10 @@ import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { parseEnv } from "node:util";
 import { Writable } from "node:stream";
-import { models, settings, type Settings } from "../../packages/provider-dots/models.js";
+import { dots } from "../../packages/provider-dots/index.js";
+import { official, providerId, router, selection, settings, type Settings } from "../../packages/harness/providers.js";
 
 const directory = join(homedir(), ".dots");
 
@@ -40,31 +42,50 @@ async function credentials(): Promise<Record<string, string>> {
   return data as Record<string, string>;
 }
 
-export function listModels() {
-  models.forEach(({ name, id, baseUrl }, i) => console.log(`${i + 1}. ${name}  ${id}  ${baseUrl}`));
+export function listModels(provider = "dots", filter = "") {
+  if (provider === "dots") {
+    for (const m of official.getModels()) console.log(m.name + "  " + m.id + "  " + m.baseUrl);
+    return;
+  }
+  if (provider !== "openrouter") throw new Error("Use dots or openrouter.");
+  const matches = router.getModels().filter(m =>
+    (m.id + " " + m.name).toLowerCase().includes(filter.toLowerCase()));
+  if (!matches.length) throw new Error("No matching models in Pi's OpenRouter catalog.");
+  console.log(matches.map(m => m.id + "  " + m.name).join("\n"));
 }
 
 async function wizard() {
   const terminal = createInterface({ input: process.stdin, output: process.stderr });
   try {
-    listModels();
-    const choice = (await terminal.question("Preset number or custom [1]: ")).trim() || "1";
-    const preset = models[Number(choice) - 1];
-    if (!preset && choice !== "custom") throw new Error("Unknown preset.");
-    const ask = async (label: string, fallback = "") =>
-      (await terminal.question(label + (fallback ? " [" + fallback + "]" : "") + ": ")).trim() || fallback;
-    const model = await ask("Served model ID", preset?.id);
-    const baseUrl = await ask("API base URL", preset?.baseUrl);
-    return settings({ model, baseUrl });
+    const ask = async (label: string) => (await terminal.question(label + ": ")).trim();
+    const choice = await ask("Provider: 1 Dots, 2 OpenRouter, 3 Custom [1]");
+    if (!choice || choice === "1" || choice === "dots") return dots;
+    if (choice === "2" || choice === "openrouter") {
+      return selection("openrouter", await ask("OpenRouter model ID (see dots-code models openrouter)"));
+    }
+    if (choice === "3" || choice === "custom") {
+      return selection("custom", await ask("Model ID"), await ask("API base URL"));
+    }
+    throw new Error("Unknown provider.");
   } finally {
     terminal.close();
+  }
+}
+
+async function homeDotsKey() {
+  try {
+    const contents = await readFile(join(homedir(), ".env"), "utf8");
+    return parseEnv(contents).DOTS_API_KEY?.trim();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw new Error("Cannot read Dots credentials from ~/.env.");
   }
 }
 
 export async function configure(input?: Settings) {
   const config = input ? settings(input) : await wizard();
   await save("config.json", config);
-  console.log("Saved ~/.dots/config.json. For authenticated servers, run dots-code login.");
+  console.log("Selected " + providerId(config.baseUrl) + " / " + config.model);
   return config;
 }
 
@@ -94,14 +115,14 @@ async function login(config: Settings) {
 
 export async function loadConfig(command: "login" | "chat" | "print") {
   const data = await read("config.json");
-  if (data === undefined && command !== "chat") throw new Error("Run dots-code config first.");
-  const config = data === undefined ? await configure() : settings(data);
+  const config = data === undefined ? dots : settings(data);
   if (command === "login") {
     await login(config);
     return;
   }
-  let apiKey = (await credentials())[config.baseUrl];
-  if (!apiKey && command === "chat" && new URL(config.baseUrl).origin === "https://openrouter.ai") {
+  let apiKey: string | undefined = (await credentials())[config.baseUrl];
+  if (!apiKey && config.baseUrl === dots.baseUrl) apiKey = await homeDotsKey();
+  if (!apiKey && command === "chat" && providerId(config.baseUrl) !== "custom") {
     apiKey = await login(config);
   }
   return { ...config, apiKey };
