@@ -1,0 +1,9 @@
+node_modules/
+bun.lock
+bun.lockb
+dist/
+.env
+.env.*
+*.tsbuildinfo
+.dots-code/
+.dots/
