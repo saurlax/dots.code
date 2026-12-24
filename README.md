@@ -92,6 +92,7 @@ Use pnpm to change dependencies and commit `pnpm-lock.yaml`. For development wit
 | Command | Purpose |
 | --- | --- |
 | `pnpm dev` | Start an interactive session from TypeScript with Bun |
+| `pnpm lint` | Check CLI, packages and tests with Oxlint, treating warnings as errors |
 | `pnpm build` | Type-check and compile TypeScript for Node.js |
 | `pnpm test` | Build and run the suite with Node.js |
 | `pnpm test:bun` | Build and run the same suite with Bun, exercising the TypeScript CLI |
@@ -99,6 +100,14 @@ Use pnpm to change dependencies and commit `pnpm-lock.yaml`. For development wit
 | `pnpm build:bin` | Use Bun to build a standalone CLI for the current platform |
 
 Both test commands use local mock servers. The standalone CLI runs without Node.js or Bun. Copy `dist/dots-code.exe` on Windows or `dist/dots-code` on macOS and Linux. It uses the same user configuration and ignores the working directory's `.env` and `bunfig.toml`.
+
+## CI and releases
+
+[GitHub Actions](.github/workflows/ci.yml) runs Oxlint, the TypeScript build and both test suites on branch pushes, pull requests and published releases.
+
+Publishing a GitHub release or pre-release runs the checks, then builds a standalone CLI for Linux and macOS (x64 and arm64) and Windows (x64). Each runner starts its binary with `--version` and `--help`. Once all builds pass, the workflow attaches the five binaries and `SHA256SUMS` to the release. Pushing a tag alone does not publish binaries.
+
+Download the file for your platform from [Releases](https://github.com/saurlax/dots-code/releases). On Linux and macOS, run `chmod +x` on the downloaded file before starting it.
 
 ## Technical references
 

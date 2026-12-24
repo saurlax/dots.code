@@ -29,6 +29,7 @@ const markdown: MarkdownTheme = {
 };
 
 function clean(text: string) {
+  // oxlint-disable-next-line no-control-regex -- Strip terminal controls while preserving tabs and newlines.
   return stripVTControlCharacters(text).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
 }
 

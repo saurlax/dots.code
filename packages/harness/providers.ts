@@ -16,6 +16,7 @@ export function providerId(baseUrl: string) {
 
 export function settings(input: unknown): Settings {
   if (!input || typeof input !== "object" || !("model" in input) || !("baseUrl" in input) ||
+      // oxlint-disable-next-line no-control-regex -- Reject control characters in model IDs.
       typeof input.model !== "string" || !input.model.trim() || /[\x00-\x1f\x7f]/.test(input.model) ||
       typeof input.baseUrl !== "string" || !URL.canParse(input.baseUrl)) {
     throw new Error("Expected a model ID and base URL. Run dots-code config.");

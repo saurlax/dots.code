@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm lint
+      - name: Type-check, build and test with Node.js
+        run: pnpm test
+      - name: Test with Bun
+        run: pnpm test:bun
+
+  package:
+    if: github.event_name == 'release'
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            asset: dots-code-linux-x64
+          - runner: ubuntu-24.04-arm
+            asset: dots-code-linux-arm64
+          - runner: macos-15-intel
+            asset: dots-code-darwin-x64
+          - runner: macos-15
+            asset: dots-code-darwin-arm64
+          - runner: windows-2025
+            asset: dots-code-windows-x64.exe
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm build:bin
+      - name: Verify standalone CLI
+        shell: bash
+        env:
+          ASSET: ${{ matrix.asset }}
+        run: |
+          binary=dist/dots-code
+          if [[ "$RUNNER_OS" == Windows ]]; then binary+=.exe; fi
+          mv "$binary" "$ASSET"
+          "./$ASSET" --version
+          "./$ASSET" --help
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dots-code-*
+          merge-multiple: true
+          path: release
+      - name: Attach binaries and checksums to the published release
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          sha256sum dots-code-* > SHA256SUMS
+          gh release upload "$TAG" dots-code-* SHA256SUMS --repo "$GITHUB_REPOSITORY"

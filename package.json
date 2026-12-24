@@ -8,6 +8,7 @@
   "engines": { "node": ">=24" },
   "scripts": {
     "dev": "bun --no-env-file apps/cli/main.ts",
+    "lint": "oxlint --deny-warnings apps packages test",
     "build": "tsc",
     "build:bin": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig apps/cli/main.ts --outfile dist/dots-code",
     "start": "node dist/apps/cli/main.js",
@@ -23,6 +24,7 @@
   },
   "devDependencies": {
     "@types/node": "^24",
+    "oxlint": "1.99.0",
     "typescript": "^6"
   }
 }
