@@ -10,7 +10,7 @@ import { providers, selection } from "../../packages/harness/providers.js";
 import { banner } from "./banner.js";
 
 const program = new Command()
-  .name(pkg.name)
+  .name("dots-code")
   .version(pkg.version, "-v, --version")
   .description("Dots Code starts an interactive chat by default. Type /exit to quit.")
   .argument("[prompt...]", "run one task and exit")

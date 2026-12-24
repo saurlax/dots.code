@@ -1,9 +1,12 @@
 {
-  "name": "dots-code",
+  "name": "@saurlax/dots-code",
   "version": "0.1.0",
-  "private": true,
+  "description": "A terminal coding assistant for Dots, OpenRouter and OpenAI-compatible models",
+  "repository": { "type": "git", "url": "git+https://github.com/saurlax/dots-code.git" },
+  "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org/" },
+  "files": ["dist/apps/cli/*.js", "dist/packages/**/*.js", "dist/package.json"],
   "type": "module",
-  "bin": { "dots-code": "./dist/apps/cli/main.js" },
+  "bin": { "dots-code": "dist/apps/cli/main.js" },
   "packageManager": "pnpm@11.25.0",
   "engines": { "node": ">=24" },
   "scripts": {

@@ -24,6 +24,34 @@ jobs:
         run: pnpm test
       - name: Test with Bun
         run: pnpm test:bun
+      - name: Pack and verify the npm CLI
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [[ "${TAG#v}" != "$version" ]]; then
+            echo "::error::Release tag must match package.json version $version"
+            exit 1
+          fi
+          if [[ "$PRERELEASE" == false && "$version" == *-* ]]; then
+            echo "::error::Mark prerelease versions as GitHub pre-releases"
+            exit 1
+          fi
+          npm pack --pack-destination "$RUNNER_TEMP"
+          mv "$RUNNER_TEMP"/saurlax-dots-code-*.tgz "$RUNNER_TEMP/dots-code.tgz"
+          npm install --prefix "$RUNNER_TEMP/smoke" --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP/dots-code.tgz"
+          cli="$RUNNER_TEMP/smoke/node_modules/.bin/dots-code"
+          test "$("$cli" --version)" = "$version"
+          "$cli" --help
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'release'
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/dots-code.tgz
+          if-no-files-found: error
+          retention-days: 3
 
   package:
     if: github.event_name == 'release'
@@ -87,3 +115,26 @@ jobs:
         run: |
           sha256sum dots-code-* > SHA256SUMS
           gh release upload "$TAG" dots-code-* SHA256SUMS --repo "$GITHUB_REPOSITORY"
+
+  npm:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org/
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-package
+      - name: Publish verified tarball to npm
+        env:
+          DIST_TAG: ${{ github.event.release.prerelease && 'next' || 'latest' }}
+          # Optional for the first publish, before npm trusted publishing is configured.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish ./dots-code.tgz --access public --tag "$DIST_TAG" --ignore-scripts
