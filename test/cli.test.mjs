@@ -24,7 +24,7 @@ test("startup art fits the terminal and matches the published text versions", as
     const art = await readFile("assets/brand/" + name + ".txt", "utf8");
     assert.equal(banner(80, 24, plain), art.trimEnd().replaceAll("\r\n", "\n"));
   }
-  assert.match(banner(48, 24, false), /██  ██/);
+  assert.equal(banner(48, 24, false), " ▄  ▄\n  ██    dots.code\n ▀  ▀");
   assert.match(banner(90, 24, true), /^[ -~\n]+$/);
   for (const columns of [8, 10, 17, 18, 40, 79, 80]) {
     for (const line of banner(columns, 24, false).split("\n")) assert.ok(line.length < columns);
