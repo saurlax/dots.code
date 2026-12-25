@@ -61,7 +61,7 @@ async function wizard() {
     const choice = await ask("Provider: 1 Dots, 2 OpenRouter, 3 Custom [1]");
     if (!choice || choice === "1" || choice === "dots") return dots;
     if (choice === "2" || choice === "openrouter") {
-      return selection("openrouter", await ask("OpenRouter model ID (see dots-code models openrouter)"));
+      return selection("openrouter", await ask("OpenRouter model ID (see dots models openrouter)"));
     }
     if (choice === "3" || choice === "custom") {
       return selection("custom", await ask("Model ID"), await ask("API base URL"));

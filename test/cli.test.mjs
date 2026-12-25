@@ -174,7 +174,7 @@ test("CLI generates scoped help and suggests corrections before reading config",
   assert.equal((await invoke("help", "config")).stdout, help.stdout);
   assert.match(help.stdout, /--base-url/);
   await assert.rejects(invoke("config", "--modle", "m"), error =>
-    /Did you mean --model/.test(error.stderr) && /Usage: dots-code config/.test(error.stderr));
+    /Did you mean --model/.test(error.stderr) && /Usage: dots config/.test(error.stderr));
   await assert.rejects(invoke("config", "--model", "m"), /--base-url/);
   await assert.rejects(invoke("--read", "package.json", "models"), /only to prompts/);
   await assert.rejects(invoke("login", "unexpected"), error =>

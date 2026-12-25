@@ -19,7 +19,7 @@ export function settings(input: unknown): Settings {
       // oxlint-disable-next-line no-control-regex -- Reject control characters in model IDs.
       typeof input.model !== "string" || !input.model.trim() || /[\x00-\x1f\x7f]/.test(input.model) ||
       typeof input.baseUrl !== "string" || !URL.canParse(input.baseUrl)) {
-    throw new Error("Expected a model ID and base URL. Run dots-code config.");
+    throw new Error("Expected a model ID and base URL. Run dots config.");
   }
   const url = new URL(input.baseUrl);
   if (url.username || url.password || /[?#]/.test(url.href) ||
@@ -31,7 +31,7 @@ export function settings(input: unknown): Settings {
   const model = input.model.trim();
   if (baseUrl === dots.baseUrl && model !== dots.model) throw new Error("Use " + dots.model + " for Dots.");
   if (baseUrl === router.baseUrl && !router.getModels().some(m => m.id === model)) {
-    throw new Error("Unknown OpenRouter model. Run dots-code models openrouter.");
+    throw new Error("Unknown OpenRouter model. Run dots models openrouter.");
   }
   return { model, baseUrl };
 }
@@ -72,9 +72,9 @@ export type Connection = Settings & { apiKey?: string };
 export function connect(config: Connection) {
   const selected = settings(config);
   const id = providerId(selected.baseUrl);
-  if (id !== "custom" && !config.apiKey) throw new Error("Run dots-code login for " + id + ".");
+  if (id !== "custom" && !config.apiKey) throw new Error("Run dots login for " + id + ".");
   const provider: Provider = id === "dots" ? official : id === "openrouter" ? router : customProvider(selected);
   const model = provider.getModels().find(m => m.id === selected.model);
-  if (!model) throw new Error("Model not found. Run dots-code config.");
+  if (!model) throw new Error("Model not found. Run dots config.");
   return { provider, model, apiKey: config.apiKey || "local" };
 }

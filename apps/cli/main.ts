@@ -10,9 +10,9 @@ import { providers, selection } from "../../packages/harness/providers.js";
 import { banner } from "./banner.js";
 
 const program = new Command()
-  .name("dots-code")
+  .name("dots")
   .version(pkg.version, "-v, --version")
-  .description("Dots Code starts an interactive chat by default. Type /exit to quit.")
+  .description("dots.code starts an interactive chat by default. Type /exit to quit.")
   .argument("[prompt...]", "run one task and exit")
   .option("-p, --print <prompt>", "run a literal prompt and exit")
   .option("--read <file>", "share a UTF-8 workspace file up to 64 KiB (repeatable)",
@@ -112,6 +112,6 @@ async function chat(words: string[], options: { print?: string; read?: string[] 
 }
 
 program.parseAsync().catch(error => {
-  console.error("dots-code:", error.message);
+  console.error("dots:", error.message);
   process.exitCode = 1;
 });

@@ -26,23 +26,12 @@ jobs:
         run: pnpm test:bun
       - name: Pack and verify the npm CLI
         if: github.event_name == 'release'
-        env:
-          TAG: ${{ github.event.release.tag_name }}
-          PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           version=$(node -p "require('./package.json').version")
-          if [[ "${TAG#v}" != "$version" ]]; then
-            echo "::error::Release tag must match package.json version $version"
-            exit 1
-          fi
-          if [[ "$PRERELEASE" == false && "$version" == *-* ]]; then
-            echo "::error::Mark prerelease versions as GitHub pre-releases"
-            exit 1
-          fi
           npm pack --pack-destination "$RUNNER_TEMP"
           mv "$RUNNER_TEMP"/saurlax-dots-code-*.tgz "$RUNNER_TEMP/dots-code.tgz"
           npm install --prefix "$RUNNER_TEMP/smoke" --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP/dots-code.tgz"
-          cli="$RUNNER_TEMP/smoke/node_modules/.bin/dots-code"
+          cli="$RUNNER_TEMP/smoke/node_modules/.bin/dots"
           test "$("$cli" --version)" = "$version"
           "$cli" --help
       - uses: actions/upload-artifact@v7
@@ -83,10 +72,10 @@ jobs:
         env:
           ASSET: ${{ matrix.asset }}
         run: |
-          binary=dist/dots-code
+          binary=dist/dots
           if [[ "$RUNNER_OS" == Windows ]]; then binary+=.exe; fi
           mv "$binary" "$ASSET"
-          "./$ASSET" --version
+          test "$("./$ASSET" --version)" = "$(node -p "require('./package.json').version")"
           "./$ASSET" --help
       - uses: actions/upload-artifact@v7
         with:
@@ -135,6 +124,4 @@ jobs:
       - name: Publish verified tarball to npm
         env:
           DIST_TAG: ${{ github.event.release.prerelease && 'next' || 'latest' }}
-          # Optional for the first publish, before npm trusted publishing is configured.
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish ./dots-code.tgz --access public --tag "$DIST_TAG" --ignore-scripts

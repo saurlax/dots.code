@@ -12,7 +12,7 @@ export async function snapshotFiles(root: string, paths: string[]): Promise<Agen
   for (const path of paths) {
     const target = await realpath(resolve(workspace, path));
     if (/[\\/]\.env$/i.test(target) || /[\\/]\.dots[\\/]auth\.json$/i.test(target)) {
-      throw new Error("Cannot share Dots Code credentials.");
+      throw new Error("Cannot share dots.code credentials.");
     }
     const name = relative(workspace, target);
     if (isAbsolute(name) || name.split(sep)[0] === ".." || name.includes(":")) {

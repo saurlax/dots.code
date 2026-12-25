@@ -11,7 +11,7 @@ const commands = [
   { name: "help", description: "Show commands and shortcuts" },
   { name: "model", description: "Show the current model and context limit" },
   { name: "clear", description: "Start a new conversation with the same files" },
-  { name: "exit", description: "Close Dots Code" },
+  { name: "exit", description: "Close dots.code" },
 ];
 
 const mode = getTerminalColorMode();
@@ -64,7 +64,7 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
     render(width) {
       const logo = banner(width, terminal.rows, false);
       if (!logo) return [];
-      const markWidth = logo === "Dots Code" ? 0 : logo.includes("Dots Code") ? 6 : 12;
+      const markWidth = logo === "dots.code" ? 0 : logo.includes("dots.code") ? 6 : 12;
       const lines = logo.split("\n").map(line => " " + mint(line.slice(0, markWidth)) + strong(line.slice(markWidth)));
       return ["", ...lines, ""];
     },
@@ -96,7 +96,7 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
     if (closing) return;
     if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
       if (!answer) {
-        note(mint("Dots Code"));
+        note(mint("dots.code"));
         answer = new Markdown("", 1, 0, markdown, undefined, { transform: clean });
         history.addChild(answer);
         loader.setMessage("Responding");
