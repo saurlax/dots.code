@@ -28,9 +28,9 @@ jobs:
         if: github.event_name == 'release'
         run: |
           version=$(node -p "require('./package.json').version")
-          npm pack --pack-destination "$RUNNER_TEMP"
-          mv "$RUNNER_TEMP"/saurlax-dots-code-*.tgz "$RUNNER_TEMP/dots-code.tgz"
-          npm install --prefix "$RUNNER_TEMP/smoke" --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP/dots-code.tgz"
+          tarball=$(npm pack --silent --pack-destination "$RUNNER_TEMP")
+          mv "$RUNNER_TEMP/$tarball" "$RUNNER_TEMP/dots.code.tgz"
+          npm install --prefix "$RUNNER_TEMP/smoke" --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP/dots.code.tgz"
           cli="$RUNNER_TEMP/smoke/node_modules/.bin/dots"
           test "$("$cli" --version)" = "$version"
           "$cli" --help
@@ -38,7 +38,7 @@ jobs:
         if: github.event_name == 'release'
         with:
           name: npm-package
-          path: ${{ runner.temp }}/dots-code.tgz
+          path: ${{ runner.temp }}/dots.code.tgz
           if-no-files-found: error
           retention-days: 3
 
@@ -50,15 +50,15 @@ jobs:
       matrix:
         include:
           - runner: ubuntu-24.04
-            asset: dots-code-linux-x64
+            asset: dots.code-linux-x64
           - runner: ubuntu-24.04-arm
-            asset: dots-code-linux-arm64
+            asset: dots.code-linux-arm64
           - runner: macos-15-intel
-            asset: dots-code-darwin-x64
+            asset: dots.code-darwin-x64
           - runner: macos-15
-            asset: dots-code-darwin-arm64
+            asset: dots.code-darwin-arm64
           - runner: windows-2025
-            asset: dots-code-windows-x64.exe
+            asset: dots.code-windows-x64.exe
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
@@ -93,7 +93,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: dots-code-*
+          pattern: dots.code-*
           merge-multiple: true
           path: release
       - name: Attach binaries and checksums to the published release
@@ -102,8 +102,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          sha256sum dots-code-* > SHA256SUMS
-          gh release upload "$TAG" dots-code-* SHA256SUMS --repo "$GITHUB_REPOSITORY"
+          sha256sum dots.code-* > SHA256SUMS
+          gh release upload "$TAG" dots.code-* SHA256SUMS --repo "$GITHUB_REPOSITORY"
 
   npm:
     needs: publish
@@ -125,4 +125,4 @@ jobs:
       - name: Publish verified tarball to npm
         env:
           DIST_TAG: ${{ github.event.release.prerelease && 'next' || 'latest' }}
-        run: npm publish ./dots-code.tgz --access public --tag "$DIST_TAG" --ignore-scripts
+        run: npm publish ./dots.code.tgz --access public --tag "$DIST_TAG" --ignore-scripts

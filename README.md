@@ -17,14 +17,14 @@ dots.code is a community-built terminal coding assistant for Dots models. Ask a 
 Install with Node.js 24+ and have your [Dots API key](https://dots.ai/platform/docs) ready.
 
 ```sh
-npm install -g @saurlax/dots-code
+npm install -g @saurlax/dots.code
 dots login
 dots
 ```
 
 The default model is Dots3-Note Preview. Skip `login` if you already have `DOTS_API_KEY` in `~/.env`.
 
-For standalone builds, see [Releases](https://github.com/saurlax/dots-code/releases). To run from source, use `pnpm install --frozen-lockfile` followed by `pnpm dev` with Bun or `pnpm build` and `pnpm start` with Node.js.
+For standalone builds, see [Releases](https://github.com/saurlax/dots.code/releases). To run from source, use `pnpm install --frozen-lockfile` followed by `pnpm dev` with Bun or `pnpm build` and `pnpm start` with Node.js.
 
 ## Usage
 

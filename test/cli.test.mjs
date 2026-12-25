@@ -123,7 +123,7 @@ test("CLI streams a response after a structured tool call", async t => {
   assert.equal(requests[0].body.model, config.model);
   const last = requests[1].body.messages.at(-1);
   assert.equal(last.role, "tool");
-  assert.match(JSON.stringify(last.content), /dots-code/);
+  assert.match(JSON.stringify(last.content), /@saurlax\/dots\.code/);
 });
 
 test("history survives a second prompt and file tools are opt-in", async t => {
