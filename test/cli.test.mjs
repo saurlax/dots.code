@@ -319,7 +319,8 @@ test("dots web starts a standalone UI and exits on browser disconnect", { timeou
   const { home, invoke } = await profile(t);
   await invoke("config", "--model", "local", "--base-url", "http://localhost:1234");
   const child = spawn(process.execPath, [...cli, "web"], {
-    env: { HOME: home, USERPROFILE: home }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
+    // Bun's source entry runs the web asset builder with Node from the toolchain PATH.
+    env: { HOME: home, USERPROFILE: home, PATH: process.env.PATH }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
   });
   const exited = once(child, "exit");
   t.after(() => { if (child.exitCode === null) child.kill(); });
