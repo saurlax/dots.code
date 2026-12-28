@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
 import { mkdtemp, readFile, rm, writeFile, symlink } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -90,6 +92,17 @@ async function openTui(t, reply) {
   await displayed(config.model);
   return { agent, requests, terminal, session, type, displayed };
 }
+
+test("TUI pairs and revokes a browser without interrupting local chat", { timeout: 10000 }, async t => {
+  const { type, displayed, requests } = await openTui(t, () => false);
+  type("/remote-control\r");
+  await displayed("Private pairing link");
+  type("/remote-control off\r");
+  await displayed("Remote access closed");
+  assert.equal(requests.length, 0);
+  type("continue locally\r");
+  await displayed("hello world");
+});
 
 test("TUI completes commands, cancels a turn and streams the next turn with tools", { timeout: 10000 }, async t => {
   const started = Promise.withResolvers();
@@ -302,12 +315,39 @@ async function profile(t) {
   return { home, invoke };
 }
 
+test("dots web starts a standalone UI and exits on browser disconnect", { timeout: 15000 }, async t => {
+  const { home, invoke } = await profile(t);
+  await invoke("config", "--model", "local", "--base-url", "http://localhost:1234");
+  const child = spawn(process.execPath, [...cli, "web"], {
+    // Bun's source entry runs the web asset builder with Node from the toolchain PATH.
+    env: { HOME: home, USERPROFILE: home, PATH: process.env.PATH }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
+  });
+  const exited = once(child, "exit");
+  t.after(() => { if (child.exitCode === null) child.kill(); });
+  const lines = createInterface({ input: child.stdout });
+  const first = await lines[Symbol.asyncIterator]().next();
+  assert.ok(!first.done && first.value.startsWith("http://127.0.0.1:"));
+  const { origin, hash } = new URL(first.value);
+  const page = await fetch(origin);
+  assert.match(await page.text(), /id="live"/);
+  const post = (route, key) => fetch(origin + route, {
+    method: "POST", headers: { Origin: origin, Authorization: "Bearer " + key },
+  });
+  const paired = await post("/pair", hash.slice(1));
+  assert.equal(paired.status, 200);
+  assert.equal((await post("/revoke", await paired.text())).status, 204);
+  assert.equal((await exited)[0], 0);
+});
+
 test("CLI generates scoped help and suggests corrections before reading config", async t => {
   const { invoke } = await profile(t);
   await assert.rejects(invoke("webui"), error =>
-    error.code === 1 && /unknown command 'webui'/.test(error.stderr) && !/login/.test(error.stderr));
+    error.code === 1 && /unknown command 'webui'.*dots web/.test(error.stderr) && !/login/.test(error.stderr));
   await assert.rejects(invoke("bogus-command"), /unknown command/);
   const { stdout } = await invoke("--help");
+  assert.match(stdout, /\bremote-control\b/);
+  assert.doesNotMatch(stdout, /^  (rc|live)\s/m);
+  await assert.rejects(invoke("remote-control"), /requires an interactive terminal.*dots web/);
   for (const name of ["config", "models", "login", "--read", "--print"]) assert.ok(stdout.includes(name));
   assert.doesNotMatch(stdout, /--base-url/);
   const help = await invoke("config", "--help");

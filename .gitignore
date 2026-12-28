@@ -2,6 +2,9 @@ node_modules/
 bun.lock
 bun.lockb
 dist/
+apps/web/.next/
+apps/web/out/
+apps/cli/web-assets.json
 .env
 .env.*
 *.tsbuildinfo

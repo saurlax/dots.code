@@ -23,6 +23,7 @@ const program = new Command()
   .option("--worktree <path>", "use an existing worktree of the primary repository")
   .addOption(new Option("--access <mode>", "grant live file access or unrestricted host shell").choices(["read", "write", "shell"]))
   .option("--ptc", "enable sandboxed programmatic tool calling")
+  .option("--rc-approve", "require paired browser approval for each write or external action")
   .option("--memory", "include saved memories for this scope")
   .option("--bot", "enable Dots and read-only delegation")
   .option("--mcp <file>", "launch trusted stdio servers from a JSON configuration")
@@ -85,6 +86,11 @@ program.command("task <goal>").description("Run and record a read-only research 
       await runtime.close();
     }
   });
+program.command("web").description("Start the standalone Web UI and print a private pairing link")
+  .action(async () => chat([], program.opts(), "web"));
+program.command("remote-control").description("Start the terminal chat with browser pairing enabled")
+  .action(async () => chat([], program.opts(), "remote-control"));
+
 program.command("models")
   .description("list Dots or search Pi's bundled OpenRouter catalog")
   .argument("[provider]", "dots or openrouter", "dots")
@@ -116,13 +122,16 @@ program.command("login")
   })
   .action(async () => { await loadConfig("login"); });
 
-async function chat(words: string[], options: Options) {
+async function chat(words: string[], options: Options, remote?: "remote-control" | "web") {
   if (options.print !== undefined && words.length) program.error("error: supply one prompt");
   const prompt = options.print ?? (words.length ? words.join(" ") : undefined);
   if (prompt !== undefined && !prompt.trim()) program.error("error: empty prompt");
-  if (prompt === undefined && !process.stdin.isTTY) program.help({ error: true });
-  const interactive = prompt === undefined && process.stdout.isTTY && process.env.TERM !== "dumb";
-  if (prompt === undefined && !interactive && process.stdout.isTTY) {
+  if (!remote && prompt === undefined && !process.stdin.isTTY) program.help({ error: true });
+  const interactive = remote !== "web" && prompt === undefined && process.stdout.isTTY && process.env.TERM !== "dumb";
+  if (remote === "remote-control" && (!interactive || !process.stdin.isTTY)) {
+    program.error("error: remote-control requires an interactive terminal. Use dots web for standalone access.");
+  }
+  if (!remote && prompt === undefined && !interactive && process.stdout.isTTY) {
     const { columns, rows } = process.stdout;
     const title = banner(columns, rows, process.env.TERM === "dumb");
     if (title) console.log(title + "\n");
@@ -136,7 +145,37 @@ async function chat(words: string[], options: Options) {
   const { agent } = runtime;
   if (interactive) {
     const { runTui } = await import("./tui.js");
-    return runTui(agent, undefined, runtime);
+    return runTui(agent, undefined, runtime, remote === "remote-control");
+  }
+  if (remote === "web") {
+    const { startRemote } = await import("./remote.js");
+    const cancel = () => { agent.clearAllQueues(); agent.abort(); };
+    const done = Promise.withResolvers<void>();
+    const server = await startRemote({
+      agent, cancel, onClose: done.resolve,
+      submit(text) {
+        const steer = text.startsWith("/steer ");
+        const content = steer ? text.slice(7) : text;
+        if (!agent.state.isStreaming) {
+          if (steer) return false;
+          void agent.prompt(content).catch(() => console.error("Remote prompt failed.")).finally(() => agent.clearAllQueues());
+        } else {
+          if (!runtime.canQueue()) return false;
+          const message = { role: "user" as const, content, timestamp: Date.now() };
+          if (steer) agent.steer(message);
+          else agent.followUp(message);
+        }
+      },
+    }).catch(async error => { await runtime.close(); throw error; });
+    runtime.connectApprover(server.requestApproval);
+    console.log(server.url);
+    const close = () => server.close();
+    process.once("SIGINT", close);
+    process.once("SIGTERM", close);
+    await done.promise;
+    cancel();
+    await runtime.close();
+    return;
   }
   agent.subscribe(event => {
     if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
