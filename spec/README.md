@@ -31,13 +31,13 @@ Terminal, desktop, web, mobile, messaging, and editor clients can expose differe
 
 ## CLI compatibility
 
-Preserve interactive `dots`, positional prompts, `dots -p <prompt>`, repeatable `--read` snapshots, and the existing `login`, `config`, and `models` commands. Opening a project must preserve the explicit file access limits of a snapshot-only invocation.
+Preserve interactive `dots`, multi-word positional prompts, `dots -p <prompt>`, repeatable `--read` snapshots, and the existing `login`, `config`, and `models` commands. A lone ASCII command identifier must resolve to a registered command or fail before provider selection. Use `-p` or `exec` for a literal single-word prompt. Opening a project must preserve the explicit file access limits of a snapshot-only invocation.
 
-Proposed session controls include `/project`, `/live`, `/text`, `/rc`, `/device`, `/tasks`, `/btw`, `/context`, `/compact`, `/memory`, and `/usage`.
+`dots web` starts a standalone Web UI. `dots remote-control` starts the TUI with browser pairing enabled. The TUI controls pairing through `/remote-control` and `/remote-control off`. Only the Web UI switches between Text and Live.
 
 ## Open decisions
 
-- **Default agent and command routing.** Decide whether an interactive launch opens Dots or a project agent. Before reserving `dots live` and `dots rc`, specify how positional prompts beginning with those words remain accessible.
+- **Default agent.** Decide whether an interactive launch opens Dots or a project agent.
 - **Runtime lifetime.** Choose when an embedded runtime suffices and when a resident process owns background tasks. Clients must explain what survives exit before detaching.
 - **Model routing.** Decide how users select voice, vision, and execution models and how the client reports unavailable capabilities.
 - **Device topology.** Define how a remote device advertises capabilities and how the user verifies the target before enabling cross-device input.

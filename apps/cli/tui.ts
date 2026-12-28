@@ -9,6 +9,7 @@ import {
 import { banner } from "./banner.js";
 import { createSideSession } from "../../packages/harness/index.js";
 import { requestError, type Runtime } from "./runtime.js";
+import type { startRemote } from "./remote.js";
 
 const commands = [
   { name: "help", description: "Show commands and shortcuts" },
@@ -26,6 +27,7 @@ const commands = [
   { name: "pause", description: "Pause a local task with /pause <id>" },
   { name: "resume", description: "Continue a paused task with /resume <id>" },
   { name: "device", description: "Show device permission" },
+  { name: "remote-control", description: "Pair a browser or use /remote-control off to revoke access" },
   { name: "clear", description: "Start a new conversation with the same files" },
   { name: "exit", description: "Close dots.code" },
 ];
@@ -49,7 +51,9 @@ function clean(text: string) {
   return stripVTControlCharacters(text).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
 }
 
-export async function runTui(agent: Agent, terminal: Terminal = new ProcessTerminal(), runtime?: Runtime) {
+export async function runTui(agent: Agent, terminal: Terminal = new ProcessTerminal(), runtime?: Runtime, pairBrowser = false) {
+  let remote: Awaited<ReturnType<typeof startRemote>> | undefined;
+  let connection = 0;
   let compacting = false;
   const ui = new TuiMainScreen(terminal, true);
   const history = new Container();
@@ -205,19 +209,47 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
     }
   }
 
-  async function submit(text: string) {
+  async function submit(text: string, fromRemote = false) {
     if (!text || closing) return;
+    if (fromRemote && text.startsWith("/") && !text.startsWith("/steer ")) return;
     editor.addToHistory(text);
     const steer = /^\/steer(?:\s|$)/.test(text);
     if (text === "/exit") return exit();
-    if (compacting && text !== "/device off") return notify("Compacting. Send again when ready.");
+    if (compacting && text !== "/device off" && text !== "/remote-control off") return notify("Compacting. Send again when ready.");
+    if (text === "/remote-control off") {
+      connection++;
+      remote?.close();
+      remote = undefined;
+      return notify("Remote access closed.");
+    }
+    if (text === "/remote-control") {
+      const id = ++connection;
+      remote?.close();
+      remote = undefined;
+      const { startRemote } = await import("./remote.js");
+      if (closing || connection !== id) return;
+      const server = await startRemote({
+        agent, cancel,
+        submit(input) {
+          if (closing || compacting || (busy && (cancelled || runtime?.canQueue() === false)) || (!busy && input.startsWith("/steer "))) return false;
+          void submit(input, true).catch(done.reject);
+        },
+        onClose: () => { if (connection === id) remote = undefined; },
+      });
+      if (closing || connection !== id) return server.close();
+      remote = server;
+      runtime?.connectApprover(server.requestApproval);
+      return notify("Private pairing link (expires in 2 minutes)\n" + remote.url);
+    }
     if (runtime && /^\/(project|device|memory|tasks|task|pause|resume|cancel|compact)(?: |$)/.test(text)) {
       if (text === "/compact") {
         compacting = true;
         notify("Compacting · Esc cancel");
       }
       try {
+        const previous = agent.state.messages;
         notify(await runtime.local(text, notify) ?? "See /help for command usage.");
+        if (text === "/compact" && previous !== agent.state.messages) remote?.refresh();
       } finally {
         if (text === "/compact") compacting = false;
       }
@@ -243,6 +275,7 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
     } else if (text === "/clear") {
       history.clear();
       agent.reset();
+      remote?.refresh();
       if (runtime) await runtime.persist();
       for (const key of Object.keys(totals) as (keyof typeof totals)[]) totals[key] = 0;
       lastInput = undefined;
@@ -255,7 +288,7 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
     } else if (busy || steer) {
       const content = steer ? text.slice(6).trim() : text;
       if (!busy || !content) note(muted("Use /steer <message> while a task is running."));
-      else if (cancelled) note(muted("Cancelling. Send again when idle."));
+      else if (cancelled || runtime?.canQueue() === false) note(muted("Finishing. Send again when idle."));
       else {
         const message = { role: "user" as const, content, timestamp: Date.now() };
         if (steer) agent.steer(message);
@@ -323,9 +356,11 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
   process.once("SIGTERM", exit);
   try {
     ui.start();
+    if (pairBrowser) await submit("/remote-control");
     await done.promise;
   } finally {
     closing = true;
+    remote?.close();
     loader.stop();
     unsubscribe();
     process.off("SIGINT", exit);

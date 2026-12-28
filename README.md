@@ -91,6 +91,20 @@ For scripts, `dots exec "question"` prints a response. `dots --access read task 
 
 Use `dots --project shop --access read background "Trace the checkout flow"` for a separate worker that survives terminal exit. Inspect the returned ID with `dots tasks <id>` or request cancellation with `dots cancel <id>`. Background workers accept read-only file access and use the saved model configuration.
 
+## Web UI, Remote Control and Live
+
+Run `dots web` to start the Web UI without a terminal chat. Open the private link printed in the terminal. Type a message to reveal the send arrow. Press Ctrl+C in the host terminal to stop the server.
+
+From source, run `pnpm dev -- web`. The first launch builds the Next.js static export in `apps/web`. Run `pnpm build:web` to prepare the assets separately. Both the npm CLI and the standalone binary serve the bundled UI from the pairing server.
+
+Run `dots remote-control` to start a terminal chat with browser pairing enabled. In an existing terminal chat, use `/remote-control` to issue a fresh link and `/remote-control off` to revoke access while continuing locally. Open the private, single-use link within two minutes. The browser can view the conversation, send instructions, and cancel work using the host session's active tool grants.
+
+Use `dots --access write --rc-approve remote-control` to require browser approval for each proposed write. With `--rc-approve`, the browser reviews direct writes, shell commands, device actions, browser calls and external tool calls. Programmatic tool calls are restricted to reads. Disconnecting or waiting 60 seconds denies a pending action. Device actions still require local confirmation. You can enable browser notifications with **Alerts**.
+
+Live is available only in the Web UI. With the message box empty, select the waveform (**Start Live**) and allow microphone access to speak. Speaking interrupts playback. Say “stop” to cancel the current request. Select **End Live** to stop voice input. Browser speech recognition may use an online service. Use a browser with Web Speech recognition and speech synthesis support.
+
+The default listener uses loopback. To pair a phone on your private network, set `DOTS_RC_HOST` to the computer's private IPv4 address and set `DOTS_RC_CERT` and `DOTS_RC_KEY` to the PEM certificate and key paths. The phone must trust the certificate for that address. Pairing a phone leaves execution on the host.
+
 ## Switching models
 
 Run `dots config` to choose Dots, OpenRouter or a custom OpenAI-compatible endpoint. Use `dots models openrouter` to find model IDs. If the new provider requires a key, run `dots login` after switching.

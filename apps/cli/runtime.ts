@@ -18,6 +18,7 @@ export interface Options {
   ptc?: boolean;
   memory?: boolean;
   bot?: boolean;
+  rcApprove?: boolean;
   mcp?: string;
   plugin?: string;
   browser?: string;
@@ -59,7 +60,7 @@ export async function openRuntime(options: Options, config: Connection) {
   if (options.ptc && !options.access) throw new Error("--ptc requires --access.");
   if (options.access && options.read?.length) throw new Error("Use --read for snapshots or --access for live tools.");
   const root = roots[0] ?? process.cwd();
-  const access = options.access && { mode: options.access, roots, ptc: options.ptc };
+  const access = options.access && { mode: options.access, roots, ptc: options.ptc, ptcReadOnly: options.rcApprove };
   if (access) console.error("Access:", access.mode, JSON.stringify(roots),
     access.mode === "shell" ? "(unrestricted host commands)" : "",
     options.worktree && roots.length > 1 ? "(secondary directories shared)" : "");
@@ -82,6 +83,8 @@ export async function openRuntime(options: Options, config: Connection) {
     return child;
   }, savedSession?.id, project?.id);
   const { execute } = jobs;
+  const exempt = new Set(agent.state.tools.filter(tool =>
+    ["read_file", "read", "glob", "search", "run_code"].includes(tool.name)).map(tool => tool.name));
   if (options.bot) {
     const parameters = obj({ goal: str() });
     const delegate: AgentTool<typeof parameters> = {
@@ -93,6 +96,7 @@ export async function openRuntime(options: Options, config: Connection) {
       },
     };
     extras.push(delegate);
+    exempt.add(delegate.name);
   }
   let revoke: (() => void) | undefined;
   if (options.device) {
@@ -108,8 +112,27 @@ export async function openRuntime(options: Options, config: Connection) {
     agent.beforeToolCall = plugin.beforeToolCall;
     agent.afterToolCall = plugin.afterToolCall;
   }
+  type Approver = (name: string, summary: string, signal?: AbortSignal) => Promise<boolean>;
+  let approve: Approver | undefined;
+  if (options.rcApprove) {
+    const hook = agent.beforeToolCall;
+    agent.beforeToolCall = async (call, signal) => {
+      const decision = await hook?.(call, signal);
+      const name = call.toolCall.name;
+      if (decision?.block || exempt.has(name)) return decision;
+      const summary = JSON.stringify(call.args, null, 2);
+      if (summary.length > 32768) return { block: true, reason: "Action too large for review. Use a smaller change." };
+      if (!await approve?.(name, summary, signal)) {
+        return { block: true, reason: "Approval declined or unavailable. Stop and wait for user instructions.", terminate: true };
+      }
+      return decision;
+    };
+  }
   const mcp = options.mcp ? await (await import("../../packages/harness/mcp.js")).openMcp(options.mcp) : undefined;
-  if (mcp) extras.push(...mcp.tools);
+  if (mcp) {
+    extras.push(...mcp.tools);
+    if (mcp.tools.some(tool => tool.name === "tool_search")) exempt.add("tool_search");
+  }
   const browser = options.browser ? await import("../../packages/harness/browser.js")
     .then(module => module.openBrowser(options.browser!))
     .catch(async error => { await mcp?.close(); throw error; }) : undefined;
@@ -137,8 +160,14 @@ export async function openRuntime(options: Options, config: Connection) {
     const updated = await store.updateSession(savedSession.id, { messages: agent.state.messages }, revision);
     revision = updated.updatedAt;
   }
-  if (savedSession) agent.subscribe(async event => {
-    if (event.type === "agent_end") await persist();
+  // Pi stays streaming while agent_end listeners settle, after queue consumption ends.
+  let accepting: AbortSignal | undefined;
+  agent.subscribe(async (event, signal) => {
+    if (event.type === "agent_start") accepting = signal;
+    if (event.type === "agent_end") {
+      accepting = undefined;
+      await persist();
+    }
   });
 
   let summaryAgent: Agent | undefined;
@@ -187,6 +216,8 @@ export async function openRuntime(options: Options, config: Connection) {
   }
   return {
     agent, local, persist, execute, close,
+    canQueue: () => accepting !== undefined && !accepting.aborted,
+    connectApprover(handler: Approver) { approve = handler; },
     cancelSummary() { summaryAgent?.abort(); },
   };
 }

@@ -4,7 +4,7 @@
   "description": "A terminal coding assistant for Dots, OpenRouter and OpenAI-compatible models",
   "repository": { "type": "git", "url": "git+https://github.com/saurlax/dots.code.git" },
   "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org/" },
-  "files": ["dist/apps/cli/*.js", "dist/packages/**/*.js", "dist/package.json"],
+  "files": ["dist/apps/cli/*.js", "dist/apps/cli/web-assets.json", "dist/packages/**/*.js", "dist/package.json"],
   "type": "module",
   "bin": { "dots": "dist/apps/cli/main.js" },
   "packageManager": "pnpm@11.25.0",
@@ -12,11 +12,12 @@
   "scripts": {
     "dev": "bun --no-env-file apps/cli/main.ts",
     "lint": "oxlint --deny-warnings apps packages test",
-    "build": "tsc",
-    "build:bin": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig apps/cli/main.ts packages/harness/ptc-worker.ts --outfile dist/dots",
+    "build:web": "node scripts/build-web.mjs",
+    "build": "node scripts/build-web.mjs && tsc",
+    "build:bin": "node scripts/build-web.mjs && bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig apps/cli/main.ts packages/harness/ptc-worker.ts --outfile dist/dots",
     "start": "node dist/apps/cli/main.js",
-    "test": "tsc && node --test test/*.test.mjs",
-    "test:bun": "tsc && bun test --no-env-file ./test"
+    "test": "pnpm build && node --test test/*.test.mjs",
+    "test:bun": "pnpm build && bun test --no-env-file ./test"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.11.0",
@@ -29,8 +30,20 @@
     "quickjs-emscripten-core": "0.32.0"
   },
   "devDependencies": {
+    "@radix-ui/react-slot": "1.5.6",
+    "@tailwindcss/postcss": "4.3.5",
     "@types/node": "^24",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "lucide-react": "1.96.0",
+    "next": "16.5.3",
     "oxlint": "1.99.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwind-merge": "3.7.3",
+    "tailwindcss": "4.3.5",
     "typescript": "^6"
   }
 }
