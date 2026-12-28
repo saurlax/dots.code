@@ -42,7 +42,7 @@ async function mock(t, reply) {
       const choices = [{ index: 0, delta, finish_reason }];
       res.write("data: " + JSON.stringify({ id: "response", choices }) + "\n\n");
     };
-    const path = reply(requests.length);
+    const path = await reply(requests.length);
     if (path === undefined) return; // Hold the connection open for cancellation.
     send({ role: "assistant" });
     if (path) {
@@ -53,6 +53,7 @@ async function mock(t, reply) {
       send({ content: "world" });
     }
     send({}, path ? "tool_calls" : "stop");
+    res.write('data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":3,"total_tokens":15}}\n\n');
     res.end("data: [DONE]\n\n");
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -61,12 +62,8 @@ async function mock(t, reply) {
   return { requests, config };
 }
 
-test("TUI completes commands, cancels a turn and streams the next turn with tools", { timeout: 10000 }, async t => {
-  const started = Promise.withResolvers();
-  const { requests, config } = await mock(t, n => {
-    if (n === 1) return started.resolve();
-    return n === 2 && "package.json";
-  });
+async function openTui(t, reply) {
+  const { requests, config } = await mock(t, reply);
   const agent = await createSession(".", ["package.json"], config);
   let output = "";
   const terminal = {
@@ -91,17 +88,28 @@ test("TUI completes commands, cancels a turn and streams the next turn with tool
     output = "";
   }
   await displayed(config.model);
+  return { agent, requests, terminal, session, type, displayed };
+}
+
+test("TUI completes commands, cancels a turn and streams the next turn with tools", { timeout: 10000 }, async t => {
+  const started = Promise.withResolvers();
+  const { agent, requests, terminal, session, type, displayed } = await openTui(t, n => {
+    if (n === 1) return started.resolve();
+    return n === 2 && "package.json";
+  });
   type("/");
   await displayed("Show commands and shortcuts");
   type("help\r");
   await displayed("Enter send");
   type("wait\r");
   await started.promise;
+  type("discard follow-up\r/steer discard correction\r");
   type("\x1b");
   await displayed("Cancelled");
   type("你好\ninspect\r");
   await displayed("hello world");
   assert.equal(requests.length, 3);
+  assert.doesNotMatch(JSON.stringify(requests.slice(1)), /discard/);
   assert.match(JSON.stringify(requests[1].body.messages), /你好\\ninspect/);
   assert.equal(requests[2].body.messages.at(-1).role, "tool");
   type("/clear\r");
@@ -109,6 +117,73 @@ test("TUI completes commands, cancels a turn and streams the next turn with tool
   type("/exit\r");
   await session;
   assert.ok(terminal.stopped);
+});
+
+async function holdMainTask(t, expectedRequests) {
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const last = Promise.withResolvers();
+  const ui = await openTui(t, n => {
+    if (n === 1) {
+      started.resolve();
+      return release.promise;
+    }
+    if (n === expectedRequests) last.resolve();
+    return false;
+  });
+  ui.type("main task\r");
+  await started.promise;
+  async function resume() {
+    release.resolve(false);
+    await last.promise;
+  }
+  return { ...ui, resume };
+}
+
+function userPrompt({ body }) {
+  const { role, content } = body.messages.at(-1);
+  assert.equal(role, "user");
+  return typeof content === "string" ? content : content.map(part => part.text).join("");
+}
+
+test("TUI steers before submitting queued follow-ups in order", { timeout: 10000 }, async t => {
+  const { requests, type, resume } = await holdMainTask(t, 4);
+  type("first follow-up\rsecond follow-up\r/steer correction\r");
+  await resume();
+  assert.deepEqual(requests.map(userPrompt), ["main task", "correction", "first follow-up", "second follow-up"]);
+});
+
+test("TUI answers a side question during a task without adding it to the main conversation", { timeout: 10000 }, async t => {
+  const { requests, type, displayed, resume } = await holdMainTask(t, 3);
+  type("/context\r");
+  await displayed("Context limit");
+  type("/usage\r");
+  await displayed("Total tokens");
+  assert.equal(requests.length, 1);
+  type("/btw side question\r");
+  await displayed("hello world");
+  assert.equal(userPrompt(requests[1]), "side question");
+  assert.match(JSON.stringify(requests[1].body.messages), /main task/);
+  type("continue task\r");
+  await resume();
+  const messages = requests[2].body.messages;
+  assert.doesNotMatch(JSON.stringify(messages), /side question/);
+  assert.equal(messages.filter(m => m.role === "assistant").length, 1);
+  assert.equal(userPrompt(requests[2]), "continue task");
+});
+
+test("TUI distinguishes latest main input from cumulative usage including side questions", { timeout: 10000 }, async t => {
+  const { type, displayed } = await openTui(t, () => false);
+  type("main\r");
+  await displayed("15 tokens");
+  type("/btw side\r");
+  await displayed("30 tokens");
+  type("/context\r/usage\r");
+  await displayed("Last input: 12 tokens");
+  type("/usage\r");
+  await displayed("Total tokens reported: 30");
+  type("/clear\r/usage\r");
+  await displayed("Total tokens reported: unavailable");
 });
 
 test("CLI streams a response after a structured tool call", async t => {
@@ -124,6 +199,57 @@ test("CLI streams a response after a structured tool call", async t => {
   const last = requests[1].body.messages.at(-1);
   assert.equal(last.role, "tool");
   assert.match(JSON.stringify(last.content), /@saurlax\/dots\.code/);
+});
+
+test("CLI projects bind sessions, memory and independent read-only tasks", { timeout: 30000 }, async t => {
+  const { invoke, home } = await profile(t);
+  const { requests, config } = await mock(t, () => false);
+  await invoke("config", "--model", config.model, "--base-url", config.baseUrl);
+  const json = async (...args) => JSON.parse((await invoke(...args)).stdout);
+  const project = await json("project", "create", "example", process.cwd(), home);
+  assert.equal(project.roots.length, 2);
+  const scope = ["--project", project.id];
+  const memory = await json(...scope, "memory", "add", "Prefer small patches");
+  await assert.rejects(invoke("memory", "forget", memory.id), /scope/);
+  await invoke(...scope, "--memory", "--save", "first", "--access", "read", "--ptc", "-p", "alpha");
+  const [saved] = await json("sessions");
+  assert.equal(saved.projectId, project.id);
+  assert.match(JSON.stringify(requests[0].body.messages), /Prefer small patches/);
+  assert.ok(requests[0].body.tools.some(tool => tool.function.name === "run_code"));
+  await invoke("--resume", saved.id, "-p", "beta");
+  assert.match(JSON.stringify(requests[1].body.messages), /alpha/);
+  assert.doesNotMatch(JSON.stringify(requests[1].body.messages), /Prefer small patches/);
+  assert.equal(requests[1].body.tools?.length ?? 0, 0);
+  const copy = await json("sessions", "branch", saved.id);
+  assert.notEqual(copy.id, saved.id);
+  await invoke("sessions", "archive", copy.id);
+  await assert.rejects(invoke("--resume", copy.id, "-p", "denied"), /Unarchive/);
+  const task = await json(...scope, "--access", "write", "task", "research");
+  assert.equal(task.status, "completed");
+  assert.equal(task.result, "hello world");
+  assert.deepEqual(requests[2].body.tools.map(tool => tool.function.name), ["read", "glob", "search"]);
+  assert.equal((await json("tasks", task.id)).projectId, project.id);
+});
+
+test("worktree changes only the primary repository and resume requires the same checkout", { timeout: 30000 }, async t => {
+  const { invoke, home } = await profile(t);
+  const { requests, config } = await mock(t, () => false);
+  const repo = join(home, "main");
+  const other = join(home, "feature");
+  await run("git", ["init", "-q", repo]);
+  await run("git", ["-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+    "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "initial"]);
+  await invoke("config", "--model", config.model, "--base-url", config.baseUrl);
+  await invoke("project", "create", "demo", repo, process.cwd());
+  await run(process.execPath, [...cli, "project", "worktree", "demo", other], {
+    env: { HOME: home, USERPROFILE: home, GIT_DIR: join(home, "missing.git") }, timeout: 15000,
+  });
+  await invoke("--project", "demo", "--worktree", other, "--access", "read", "--save", "feature", "-p", "check");
+  const [saved] = JSON.parse((await invoke("sessions")).stdout);
+  const tool = requests[0].body.tools.find(t => t.function.name === "read");
+  assert.ok(tool.function.description.includes(JSON.stringify([other, process.cwd()])));
+  await assert.rejects(invoke("--resume", saved.id, "-p", "wrong checkout"), /original primary/);
+  assert.equal(requests.length, 1);
 });
 
 test("history survives a second prompt and file tools are opt-in", async t => {
@@ -143,6 +269,17 @@ test("tool loop stops after eight requests", async t => {
   assert.equal(requests.length, 8);
   assert.match(JSON.stringify(requests[1].body.messages), /File unavailable/);
   assert.match(agent.state.errorMessage, /limit/);
+});
+
+test("a queued follow-up gets its own eight-request budget", async t => {
+  const { requests, config } = await mock(t, n => n !== 8 && "other.txt");
+  const agent = await createSession(".", ["package.json"], config);
+  const turn = agent.prompt("first");
+  agent.followUp({ role: "user", content: "second", timestamp: Date.now() });
+  await turn;
+  assert.equal(requests.length, 16);
+  assert.equal(userPrompt(requests[8]), "second");
+  assert.match(agent.state.errorMessage, /limit of 8 model requests/);
 });
 
 test("snapshots reject traversal, linked directories and oversized files", async t => {
@@ -167,6 +304,9 @@ async function profile(t) {
 
 test("CLI generates scoped help and suggests corrections before reading config", async t => {
   const { invoke } = await profile(t);
+  await assert.rejects(invoke("webui"), error =>
+    error.code === 1 && /unknown command 'webui'/.test(error.stderr) && !/login/.test(error.stderr));
+  await assert.rejects(invoke("bogus-command"), /unknown command/);
   const { stdout } = await invoke("--help");
   for (const name of ["config", "models", "login", "--read", "--print"]) assert.ok(stdout.includes(name));
   assert.doesNotMatch(stdout, /--base-url/);
