@@ -13,7 +13,7 @@
     "dev": "bun --no-env-file apps/cli/main.ts",
     "lint": "oxlint --deny-warnings apps packages test",
     "build": "tsc",
-    "build:bin": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig apps/cli/main.ts --outfile dist/dots",
+    "build:bin": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig apps/cli/main.ts packages/harness/ptc-worker.ts --outfile dist/dots",
     "start": "node dist/apps/cli/main.js",
     "test": "tsc && node --test test/*.test.mjs",
     "test:bun": "tsc && bun test --no-env-file ./test"
@@ -23,7 +23,10 @@
     "@earendil-works/pi-ai": "1.11.0",
     "@earendil-works/pi-schema": "1.11.0",
     "@earendil-works/pi-tui": "1.11.0",
-    "commander": "15.1.0"
+    "@jitl/quickjs-singlefile-mjs-release-sync": "0.32.0",
+    "commander": "15.1.0",
+    "playwright-core": "1.66.1",
+    "quickjs-emscripten-core": "0.32.0"
   },
   "devDependencies": {
     "@types/node": "^24",
