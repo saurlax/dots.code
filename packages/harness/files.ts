@@ -26,7 +26,7 @@ export async function snapshotFiles(root: string, paths: string[]): Promise<Agen
       const { bytesRead } = await file.read(bytes);
       const data = bytes.subarray(0, bytesRead);
       if (bytesRead > 65536 || data.includes(0)) throw new Error("Expected UTF-8 text up to 64 KiB.");
-      files.set(name.split(sep).join("/"), new TextDecoder("utf8", { fatal: true }).decode(data));
+      files.set(name.split(sep).join("/"), new TextDecoder("utf8", { fatal: true, ignoreBOM: true }).decode(data));
     } finally {
       await file.close();
     }
