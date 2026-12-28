@@ -1,15 +1,31 @@
 import { stripVTControlCharacters } from "node:util";
 import type { Agent } from "@earendil-works/pi-agent-core";
+import type { Usage } from "@earendil-works/pi-ai";
 import {
   CombinedAutocompleteProvider, Container, Editor, getTerminalColorMode, Loader,
   Markdown, matchesKey, ProcessTerminal, rgbColor, Spacer, styleText, Text,
   truncateToWidth, TuiMainScreen, visibleWidth, type MarkdownTheme, type Terminal, type TextStyle,
 } from "@earendil-works/pi-tui";
 import { banner } from "./banner.js";
+import { createSideSession } from "../../packages/harness/index.js";
+import { requestError, type Runtime } from "./runtime.js";
 
 const commands = [
   { name: "help", description: "Show commands and shortcuts" },
   { name: "model", description: "Show the current model and context limit" },
+  { name: "steer", description: "Correct the running task with /steer <message>" },
+  { name: "btw", description: "Ask a separate question with /btw <question>" },
+  { name: "context", description: "Show the latest main request and context limit" },
+  { name: "usage", description: "Show reported token usage including side questions" },
+  { name: "project", description: "List attached directories and access" },
+  { name: "memory", description: "Show memories for this scope" },
+  { name: "compact", description: "Replace conversation context with a summary" },
+  { name: "tasks", description: "Show recorded research tasks" },
+  { name: "task", description: "Start read-only research with /task <question>" },
+  { name: "cancel", description: "Stop a local task with /cancel <id>" },
+  { name: "pause", description: "Pause a local task with /pause <id>" },
+  { name: "resume", description: "Continue a paused task with /resume <id>" },
+  { name: "device", description: "Show device permission" },
   { name: "clear", description: "Start a new conversation with the same files" },
   { name: "exit", description: "Close dots.code" },
 ];
@@ -33,7 +49,8 @@ function clean(text: string) {
   return stripVTControlCharacters(text).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
 }
 
-export async function runTui(agent: Agent, terminal: Terminal = new ProcessTerminal()) {
+export async function runTui(agent: Agent, terminal: Terminal = new ProcessTerminal(), runtime?: Runtime) {
+  let compacting = false;
   const ui = new TuiMainScreen(terminal, true);
   const history = new Container();
   const activity = new Container();
@@ -45,7 +62,7 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
   const completion = new CombinedAutocompleteProvider(commands, process.cwd());
   editor.setAutocompleteProvider({
     triggerCharacters: ["/"],
-    getSuggestions: (lines, row, col, options) => /^\/\w*$/.test(lines[row].slice(0, col))
+    getSuggestions: (lines, row, col, options) => /^\/[\w-]*$/.test(lines[row].slice(0, col))
       ? completion.getSuggestions(lines, row, col, { ...options, force: false })
       : Promise.resolve(null),
     applyCompletion: completion.applyCompletion.bind(completion),
@@ -53,7 +70,19 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
 
   const { model } = agent.state;
   const name = clean(model.provider + " / " + model.id);
-  let tokens = 0;
+  const format = (value: number) => value.toLocaleString("en-US");
+  const totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: 0 };
+  function record(usage: Usage) {
+    totals.input += usage.input;
+    totals.output += usage.output;
+    totals.cacheRead += usage.cacheRead;
+    totals.cacheWrite += usage.cacheWrite;
+    totals.totalTokens += usage.totalTokens;
+    totals.cost += usage.cost.total;
+  }
+  let lastInput: number | undefined;
+  let side: Agent | undefined;
+  let pending = 0;
   let busy = false;
   let cancelled = false;
   let closing = false;
@@ -75,9 +104,9 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
   ui.addChild({
     invalidate() {},
     render(width) {
-      const hint = busy ? "Esc cancel" : "/help  ·  Ctrl+J newline";
-      const usage = tokens ? "  ·  " + tokens.toLocaleString("en-US") + " tokens" : "";
-      const label = name + usage;
+      const hint = busy ? "Enter queue · /steer · Esc cancel" : side ? "Esc cancel" : "/help  ·  Ctrl+J newline";
+      const usage = totals.totalTokens ? "  ·  " + format(totals.totalTokens) + " tokens" : "";
+      const label = (pending ? pending + " pending · " : "") + (side ? "BTW · " : "") + name + usage;
       const gap = width - visibleWidth(label) - visibleWidth(hint) - 2;
       return [muted(truncateToWidth(" " + label + (gap > 1 ? " ".repeat(gap) + hint : ""), width))];
     },
@@ -88,13 +117,33 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
     history.addChild(new Text(text, 1, 0));
   }
 
+  function notify(text: string) {
+    if (closing) return;
+    note(clean(text));
+    ui.requestRender();
+  }
+
+  for (const message of agent.state.messages) {
+    if (message.role !== "user" && message.role !== "assistant") continue;
+    const content = typeof message.content === "string" ? message.content :
+      message.content.map(part => part.type === "text" ? part.text : "").join("");
+    if (content) note(strong(message.role === "user" ? "You" : "dots.code") + "  " + clean(content));
+  }
+
   const loader = new Loader(ui, mint, muted, "Thinking");
   const tools = new Map<string, Text>();
   let answer: Markdown | undefined;
   let response = "";
   const unsubscribe = agent.subscribe(event => {
     if (closing) return;
-    if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
+    if (event.type === "message_start" && event.message.role === "user") {
+      const content = event.message.content;
+      const text = typeof content === "string" ? content : content.map(c => c.type === "text" ? c.text : "").join("");
+      if (pending) pending--;
+      note(strong("You") + "  " + clean(text));
+      history.addChild(new Spacer(1));
+      loader.setMessage("Thinking");
+    } else if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
       if (!answer) {
         note(mint("dots.code"));
         answer = new Markdown("", 1, 0, markdown, undefined, { transform: clean });
@@ -104,7 +153,9 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
       response += event.assistantMessageEvent.delta;
       answer.setText(response);
     } else if (event.type === "message_end" && event.message.role === "assistant") {
-      tokens += event.message.usage.totalTokens;
+      const usage = event.message.usage;
+      record(usage);
+      lastInput = usage.input + usage.cacheRead + usage.cacheWrite || undefined;
       answer = undefined;
       response = "";
     } else if (event.type === "tool_execution_start") {
@@ -123,23 +174,99 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
     ui.requestRender();
   });
 
+  async function askSide(question: string) {
+    const branch = createSideSession(agent);
+    side = branch;
+    note(mint("BTW") + "  " + clean(question));
+    const reply = new Markdown("", 1, 0, markdown, undefined, { transform: clean });
+    history.addChild(reply);
+    let body = "";
+    const unsubscribeSide = branch.subscribe(event => {
+      if (closing) return;
+      if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
+        body += event.assistantMessageEvent.delta;
+        reply.setText(body);
+      } else if (event.type === "message_end" && event.message.role === "assistant") {
+        record(event.message.usage);
+      }
+      ui.requestRender();
+    });
+    try {
+      reply.setText("Thinking…");
+      ui.requestRender();
+      await branch.prompt(question);
+      const last = branch.state.messages.at(-1);
+      if (last?.role === "assistant" && last.stopReason === "aborted") reply.setText("Cancelled");
+      else if (branch.state.errorMessage || !body) reply.setText("Side question failed.");
+    } finally {
+      unsubscribeSide();
+      side = undefined;
+      if (!closing) ui.requestRender();
+    }
+  }
+
   async function submit(text: string) {
-    if (!text || busy || closing) return;
+    if (!text || closing) return;
     editor.addToHistory(text);
-    if (text === "/exit") return done.resolve();
-    if (text === "/clear") {
+    const steer = /^\/steer(?:\s|$)/.test(text);
+    if (text === "/exit") return exit();
+    if (compacting && text !== "/device off") return notify("Compacting. Send again when ready.");
+    if (runtime && /^\/(project|device|memory|tasks|task|pause|resume|cancel|compact)(?: |$)/.test(text)) {
+      if (text === "/compact") {
+        compacting = true;
+        notify("Compacting · Esc cancel");
+      }
+      try {
+        notify(await runtime.local(text, notify) ?? "See /help for command usage.");
+      } finally {
+        if (text === "/compact") compacting = false;
+      }
+      return;
+    }
+    if (/^\/btw(?:\s|$)/.test(text)) {
+      const question = text.slice(4).trim();
+      if (side) note(muted("A side question is already running."));
+      else if (!question) note(muted("Usage: /btw <question>"));
+      else return askSide(question);
+    } else if (text === "/context") {
+      note("Context limit: " + format(model.contextWindow) + " · Last input: " +
+        (lastInput ? format(lastInput) + " tokens" : "unavailable"));
+    } else if (text === "/usage") {
+      note("Total tokens reported: " + (totals.totalTokens ? format(totals.totalTokens) : "unavailable"));
+      if (totals.totalTokens) {
+        note("Input " + format(totals.input) + " · Output " + format(totals.output) +
+          " · Cache read " + format(totals.cacheRead) + " · Cache write " + format(totals.cacheWrite));
+        note("Estimated cost: " + (totals.cost ? "$" + totals.cost.toFixed(6) : "unavailable"));
+      }
+    } else if (text === "/clear" && (busy || side)) {
+      note(muted("Cancel running requests before clearing."));
+    } else if (text === "/clear") {
       history.clear();
       agent.reset();
-      tokens = 0;
+      if (runtime) await runtime.persist();
+      for (const key of Object.keys(totals) as (keyof typeof totals)[]) totals[key] = 0;
+      lastInput = undefined;
     } else if (text === "/help") {
       note(commands.map(c => mint("/" + c.name) + "  " + c.description).join("\n"));
       note(muted("Enter send · Ctrl+J newline · ↑ history · Esc cancel · Ctrl+C exit"));
+      note(muted("While running: Enter queue · /steer correct · Esc cancel all and discard pending messages"));
     } else if (text === "/model") {
       note(strong(name) + "  ·  " + model.contextWindow.toLocaleString("en-US") + " token context");
+    } else if (busy || steer) {
+      const content = steer ? text.slice(6).trim() : text;
+      if (!busy || !content) note(muted("Use /steer <message> while a task is running."));
+      else if (cancelled) note(muted("Cancelling. Send again when idle."));
+      else {
+        const message = { role: "user" as const, content, timestamp: Date.now() };
+        if (steer) agent.steer(message);
+        else agent.followUp(message);
+        pending++;
+        ui.requestRender();
+        return;
+      }
     } else {
-      note(strong("You") + "  " + clean(text));
-      history.addChild(new Spacer(1));
-      busy = editor.disableSubmit = true;
+      busy = true;
+      pending = 1;
       cancelled = false;
       activity.addChild(loader);
       loader.setMessage("Thinking");
@@ -149,9 +276,7 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
         await agent.prompt(text);
         if (cancelled) note(muted("Cancelled"));
         else if (agent.state.errorMessage) {
-          note(warning(agent.state.errorMessage.includes("limit of 8 model requests")
-            ? "Reached the limit of 8 model requests per prompt."
-            : "Request failed. Check the endpoint, model ID and credentials."));
+          note(warning(requestError(agent.state.errorMessage)));
         }
       } finally {
         loader.stop();
@@ -159,16 +284,28 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
         tools.clear();
         answer = undefined;
         response = "";
-        busy = editor.disableSubmit = false;
+        if (pending && !cancelled) note(warning("Unsent messages discarded: " + pending));
+        agent.clearAllQueues();
+        pending = 0;
+        busy = false;
       }
     }
     history.addChild(new Spacer(1));
     ui.requestRender();
   }
 
+  function cancel() {
+    cancelled = true;
+    pending = 0;
+    agent.clearAllQueues();
+    if (busy) agent.abort();
+    side?.abort();
+    runtime?.cancelSummary();
+  }
+
   function exit() {
     closing = true;
-    if (busy) agent.abort();
+    cancel();
     done.resolve();
   }
 
@@ -176,9 +313,8 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
   ui.addInputListener(data => {
     if (matchesKey(data, "ctrl+c") || (matchesKey(data, "ctrl+d") && !editor.getText())) {
       exit();
-    } else if (busy && matchesKey(data, "escape")) {
-      cancelled = true;
-      agent.abort();
+    } else if ((busy || side || compacting) && matchesKey(data, "escape")) {
+      cancel();
     } else return;
     return { consume: true };
   });
@@ -195,5 +331,6 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
     process.off("SIGINT", exit);
     process.off("SIGTERM", exit);
     ui.stop();
+    await runtime?.close();
   }
 }

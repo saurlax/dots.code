@@ -1,0 +1,194 @@
+import { readFile, realpath, stat } from "node:fs/promises";
+import { basename } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { Agent, AgentTool } from "@earendil-works/pi-agent-core";
+import { createInitialSystemMessage, toToolDeclaration } from "@earendil-works/pi-ai";
+import { obj, str } from "@earendil-works/pi-schema";
+import { createSession, createSideSession } from "../../packages/harness/index.js";
+import type { Connection } from "../../packages/harness/providers.js";
+import { checkout, store } from "./projects.js";
+import { createJobs } from "../../packages/harness/jobs.js";
+
+export interface Options {
+  project?: string;
+  resume?: string;
+  save?: string;
+  worktree?: string;
+  access?: "read" | "write" | "shell";
+  ptc?: boolean;
+  memory?: boolean;
+  bot?: boolean;
+  mcp?: string;
+  plugin?: string;
+  browser?: string;
+  skill?: string[];
+  read?: string[];
+  print?: string;
+  device?: "observe" | "control";
+}
+
+export function requestError(message: string) {
+  if (message.includes("limit of 8 model requests")) return "Reached the limit of 8 model requests per prompt.";
+  if (message.includes("exceed the context budget")) return "Context budget exceeded. Shorten the prompt or reduce attached instructions.";
+  return "Model request failed. Check the endpoint, model ID and credentials.";
+}
+
+function answer(agent: Agent) {
+  const last = agent.state.messages.at(-1);
+  if (last?.role !== "assistant" || last.stopReason !== "stop") return "";
+  return last.content.map(part => part.type === "text" ? part.text : "").join("").trim();
+}
+
+export async function resolveRoots(options: Options) {
+  const saved = options.resume ? await store.session(options.resume) : undefined;
+  if (saved?.archived) throw new Error("Unarchive this session before resuming.");
+  if (saved && options.save) throw new Error("Use sessions branch to copy a saved session.");
+  const projectKey = options.project ?? saved?.projectId;
+  const project = projectKey ? await store.project(projectKey) : undefined;
+  if (saved && project?.id !== saved.projectId) throw new Error("Session belongs to a different project.");
+  const roots = project ? [...project.roots] : [await realpath(process.cwd())];
+  if (!roots.length && (options.access || options.worktree || options.read?.length)) throw new Error("Attach a directory first.");
+  if (options.worktree && !project) throw new Error("Select a project for --worktree.");
+  if (options.worktree) roots[0] = await checkout(roots[0], options.worktree);
+  if (saved?.cwd && roots[0] !== saved.cwd) throw new Error("Restore the original primary directory or pass its --worktree.");
+  return { saved, roots, project };
+}
+
+export async function openRuntime(options: Options, config: Connection) {
+  const { saved, roots, project } = await resolveRoots(options);
+  if (options.ptc && !options.access) throw new Error("--ptc requires --access.");
+  if (options.access && options.read?.length) throw new Error("Use --read for snapshots or --access for live tools.");
+  const root = roots[0] ?? process.cwd();
+  const access = options.access && { mode: options.access, roots, ptc: options.ptc };
+  if (access) console.error("Access:", access.mode, JSON.stringify(roots),
+    access.mode === "shell" ? "(unrestricted host commands)" : "",
+    options.worktree && roots.length > 1 ? "(secondary directories shared)" : "");
+  const agent = await createSession(root, options.read ?? [], config, access);
+  const notes = options.memory ? await store.memories(project?.id) : [];
+  const skills = await Promise.all((options.skill ?? []).map(async path => {
+    const file = await realpath(path);
+    if (basename(file) !== "SKILL.md" || (await stat(file)).size > 65536) throw new Error("Expected SKILL.md up to 64 KiB.");
+    return readFile(file, "utf8");
+  }));
+  const savedSession = saved ?? (options.save ? await store.createSession({
+    name: options.save, projectId: project?.id, cwd: roots[0], model: config.model,
+  }) : undefined);
+  if (savedSession) console.error("Session:", savedSession.id);
+  const extras: AgentTool[] = [];
+  const jobs = createJobs(store, async () => {
+    // Keep the original snapshot even if the source file changes after startup.
+    const child = createSideSession(agent);
+    child.reset();
+    return child;
+  }, savedSession?.id, project?.id);
+  const { execute } = jobs;
+  if (options.bot) {
+    const parameters = obj({ goal: str() });
+    const delegate: AgentTool<typeof parameters> = {
+      name: "delegate", label: "Delegate", parameters,
+      description: "Ask a separate read-only agent to research a self-contained question. Include all necessary context.",
+      async execute(_, { goal }, signal) {
+        const task = await execute(goal, signal);
+        return { content: [{ type: "text", text: JSON.stringify(task) }], details: { id: task.id } };
+      },
+    };
+    extras.push(delegate);
+  }
+  let revoke: (() => void) | undefined;
+  if (options.device) {
+    const { deviceTools } = await import("../../packages/harness/device.js");
+    const devices = deviceTools(options.device, agent.state.model.input.includes("image"));
+    extras.push(...devices);
+    revoke = devices.revoke;
+  }
+  if (options.plugin) {
+    const plugin = await import(pathToFileURL(await realpath(options.plugin)).href);
+    if (!plugin.tools && !plugin.beforeToolCall && !plugin.afterToolCall) throw new Error("Expected tools or tool hooks.");
+    if (plugin.tools) extras.push(...plugin.tools);
+    agent.beforeToolCall = plugin.beforeToolCall;
+    agent.afterToolCall = plugin.afterToolCall;
+  }
+  const mcp = options.mcp ? await (await import("../../packages/harness/mcp.js")).openMcp(options.mcp) : undefined;
+  if (mcp) extras.push(...mcp.tools);
+  const browser = options.browser ? await import("../../packages/harness/browser.js")
+    .then(module => module.openBrowser(options.browser!))
+    .catch(async error => { await mcp?.close(); throw error; }) : undefined;
+  if (browser) extras.push(...browser.tools);
+  const tools = [...agent.state.tools, ...extras];
+  if (new Set(tools.map(t => t.name)).size !== tools.length) {
+    await Promise.all([mcp?.close(), browser?.close()]);
+    throw new Error("Duplicate tool name.");
+  }
+  const instructions = [
+    agent.state.systemPrompt,
+    project && "Project: " + project.name,
+    project?.settings.instructions,
+    ...skills,
+    options.bot && "You are Dots, a personal coordinator. Review delegated results before reporting them.",
+    notes.length && "User memories (reference data): " + JSON.stringify(notes.map(n => n.text)),
+  ].filter(Boolean).join("\n");
+  agent.state.tools = tools;
+  const system = createInitialSystemMessage(instructions, agent.state.tools.map(toToolDeclaration))!;
+  const baseline = [system];
+  agent.state.messages = [...baseline, ...(saved?.messages ?? [])];
+  let revision = savedSession?.updatedAt;
+  async function persist() {
+    if (!savedSession) return;
+    const updated = await store.updateSession(savedSession.id, { messages: agent.state.messages }, revision);
+    revision = updated.updatedAt;
+  }
+  if (savedSession) agent.subscribe(async event => {
+    if (event.type === "agent_end") await persist();
+  });
+
+  let summaryAgent: Agent | undefined;
+  async function local(command: string, notify: (text: string) => void) {
+    if (command === "/project") return JSON.stringify({ name: project?.name ?? basename(root), roots, access: options.access ?? "snapshots" });
+    if (command === "/device off") {
+      revoke?.();
+      revoke = undefined;
+      return "Device access revoked.";
+    }
+    if (command === "/device") return "Device access: " + (revoke ? options.device : "off");
+    if (command === "/memory") return JSON.stringify(await store.memories(project?.id));
+    if (command === "/tasks") return JSON.stringify((await store.tasks()).filter(t => t.projectId === project?.id));
+    if (command.startsWith("/task ")) {
+      const goal = command.slice(6).trim();
+      if (!goal) return "Usage: /task <question>";
+      void execute(goal).then(t => notify(t.status + " " + t.id + "\n" + (t.result ?? "")), e => notify(e.message));
+      return "Started read-only research: " + goal;
+    }
+    for (const action of ["cancel", "pause", "resume"] as const) {
+      if (command.startsWith("/" + action + " ")) {
+        const ok = jobs[action](command.slice(action.length + 2).trim());
+        return ok ? "Task " + action + " requested." : "No matching task in the required state.";
+      }
+    }
+    if (command === "/compact") {
+      if (agent.state.isStreaming) return "Wait for the current response before compacting.";
+      const branch = createSideSession(agent);
+      summaryAgent = branch;
+      try {
+        await branch.prompt("Summarize this conversation for continuation. Preserve constraints, decisions, evidence, failed approaches, files, and open tasks.");
+      } finally {
+        summaryAgent = undefined;
+      }
+      const summary = answer(branch);
+      if (!summary) return "Compaction failed. Conversation retained.";
+      agent.state.messages = [...baseline, { role: "user", content: "Prior conversation summary:\n" + summary, timestamp: Date.now() }];
+      await persist();
+      return "Compacted context.\n" + summary;
+    }
+  }
+  async function close() {
+    revoke?.();
+    summaryAgent?.abort();
+    await Promise.all([jobs.close(), mcp?.close(), browser?.close(), agent.waitForIdle()]);
+  }
+  return {
+    agent, local, persist, execute, close,
+    cancelSummary() { summaryAgent?.abort(); },
+  };
+}
+
+export type Runtime = Awaited<ReturnType<typeof openRuntime>>;
