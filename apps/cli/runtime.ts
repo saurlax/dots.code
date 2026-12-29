@@ -6,6 +6,7 @@ import { createInitialSystemMessage, toToolDeclaration } from "@earendil-works/p
 import { createSession, createSideSession } from "../../packages/harness/index.js";
 import type { Connection } from "../../packages/harness/providers.js";
 import { checkout, store } from "./projects.js";
+import { createGoal } from "../../packages/dots-goal/index.js";
 import { createPlan } from "../../packages/dots-plan/index.js";
 import { createSubagents } from "../../packages/dots-subagents/index.js";
 
@@ -75,6 +76,7 @@ export async function openRuntime(options: Options, config: Connection) {
     name: options.save, projectId: project?.id, cwd: roots[0], model: config.model, coordinator: options.bot,
   }) : undefined);
   if (savedSession) console.error("Session:", savedSession.id);
+  const goal = createGoal(saved?.goal);
   const plan = createPlan(saved?.plan);
   const trusted = new Set(agent.state.tools);
   const extras: AgentTool[] = [];
@@ -151,6 +153,7 @@ export async function openRuntime(options: Options, config: Connection) {
     // Reset storage even for tools hidden while planning.
     agent.state.tools = tools;
     agent.reset();
+    goal.clear();
     plan.command("/plan off");
     coordinator = false;
     configure();
@@ -166,12 +169,18 @@ export async function openRuntime(options: Options, config: Connection) {
   let pendingSave = Promise.resolve();
   function persist() {
     if (!savedSession) return pendingSave;
-    const patch = { messages: agent.state.messages.slice(), plan: plan.snapshot(), coordinator };
+    const patch = { messages: agent.state.messages.slice(), goal: goal.snapshot(), plan: plan.snapshot(), coordinator };
     pendingSave = pendingSave.then(async () => {
       const updated = await store.updateSession(savedSession.id, patch, revision);
       revision = updated.updatedAt;
     });
     return pendingSave;
+  }
+  let goalRun: Promise<void> | undefined;
+  function runGoal(prompt: string, notify: (message: string) => void) {
+    // The last agent_end saves the response before the goal evaluates its completion evidence.
+    goalRun = goal.run(agent, prompt, notify).finally(persist);
+    return goalRun;
   }
   // Pi stays streaming while agent_end listeners settle, after queue consumption ends.
   let accepting: AbortSignal | undefined;
@@ -233,13 +242,17 @@ export async function openRuntime(options: Options, config: Connection) {
     }
   }
   async function close() {
+    goal.pause("Session closed.");
     revoke?.();
     summaryAgent?.abort();
-    await Promise.all([jobs.close(), mcp?.close(), browser?.close(), agent.waitForIdle()]);
+    await Promise.all([jobs.close(), mcp?.close(), browser?.close(), agent.waitForIdle(), goalRun]);
     await pendingSave;
   }
   return {
     agent, local, persist, execute: jobs.execute, close, clear, planCommand,
+    goalCommand: (text: string, busy: boolean) => goal.command(text, busy || agent.state.isStreaming, plan.active()),
+    goalStatus: () => goal.snapshot() && goal.status(),
+    pauseGoal: goal.pause, runGoal,
     coordinating: () => coordinator,
     planning: plan.active,
     canQueue: () => accepting !== undefined && !accepting.aborted,
