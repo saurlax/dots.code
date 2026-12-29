@@ -3,12 +3,11 @@ import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Agent, AgentTool } from "@earendil-works/pi-agent-core";
 import { createInitialSystemMessage, toToolDeclaration } from "@earendil-works/pi-ai";
-import { obj, str } from "@earendil-works/pi-schema";
 import { createSession, createSideSession } from "../../packages/harness/index.js";
 import type { Connection } from "../../packages/harness/providers.js";
 import { checkout, store } from "./projects.js";
 import { createPlan } from "../../packages/dots-plan/index.js";
-import { createJobs } from "../../packages/harness/jobs.js";
+import { createSubagents } from "../../packages/dots-subagents/index.js";
 
 export interface Options {
   project?: string;
@@ -73,35 +72,24 @@ export async function openRuntime(options: Options, config: Connection) {
     return readFile(file, "utf8");
   }));
   const savedSession = saved ?? (options.save ? await store.createSession({
-    name: options.save, projectId: project?.id, cwd: roots[0], model: config.model,
+    name: options.save, projectId: project?.id, cwd: roots[0], model: config.model, coordinator: options.bot,
   }) : undefined);
   if (savedSession) console.error("Session:", savedSession.id);
   const plan = createPlan(saved?.plan);
   const trusted = new Set(agent.state.tools);
   const extras: AgentTool[] = [];
-  const jobs = createJobs(store, async () => {
-    // Keep the original snapshot even if the source file changes after startup.
-    const child = createSideSession(agent);
-    child.reset();
-    return child;
-  }, savedSession?.id, project?.id);
-  const { execute } = jobs;
+  const instructions = [
+    agent.state.systemPrompt,
+    project && "Project: " + project.name,
+    project?.settings.instructions,
+    ...skills,
+    notes.length && "User memories (reference data): " + JSON.stringify(notes.map(n => n.text)),
+  ].filter(Boolean).join("\n");
+  const jobs = createSubagents(agent, store, instructions, savedSession?.id, project?.id);
+  trusted.add(jobs.delegate);
+  let coordinator = options.bot || saved?.coordinator || false;
   const exempt = new Set(agent.state.tools.filter(tool =>
     ["read_file", "read", "glob", "search", "run_code"].includes(tool.name)).map(tool => tool.name));
-  if (options.bot) {
-    const parameters = obj({ goal: str() });
-    const delegate: AgentTool<typeof parameters> = {
-      name: "delegate", label: "Delegate", parameters,
-      description: "Ask a separate read-only agent to research a self-contained question. Include all necessary context.",
-      async execute(_, { goal }, signal) {
-        const task = await execute(goal, signal);
-        return { content: [{ type: "text", text: JSON.stringify(task) }], details: { id: task.id } };
-      },
-    };
-    trusted.add(delegate);
-    extras.push(delegate);
-    exempt.add(delegate.name);
-  }
   let revoke: (() => void) | undefined;
   if (options.device) {
     const { deviceTools } = await import("../../packages/harness/device.js");
@@ -142,21 +130,17 @@ export async function openRuntime(options: Options, config: Connection) {
     .catch(async error => { await mcp?.close(); throw error; }) : undefined;
   if (browser) extras.push(...browser.tools);
   const tools = [...agent.state.tools, ...extras];
-  if (new Set(tools.map(t => t.name)).size !== tools.length) {
+  const delegateConflict = tools.some(tool => tool.name === jobs.delegate.name);
+  if (!delegateConflict) exempt.add(jobs.delegate.name);
+  if (new Set(tools.map(t => t.name)).size !== tools.length || (coordinator && delegateConflict)) {
     await Promise.all([mcp?.close(), browser?.close()]);
     throw new Error("Duplicate tool name.");
   }
-  const instructions = [
-    agent.state.systemPrompt,
-    project && "Project: " + project.name,
-    project?.settings.instructions,
-    ...skills,
-    options.bot && "You are Dots, a personal coordinator. Review delegated results before reporting them.",
-    notes.length && "User memories (reference data): " + JSON.stringify(notes.map(n => n.text)),
-  ].filter(Boolean).join("\n");
   function configure() {
-    agent.state.tools = tools.filter(tool => plan.allows(tool, trusted));
-    const prompt = [instructions, plan.instructions()].filter(Boolean).join("\n");
+    const enabled = coordinator ? [...tools, jobs.delegate] : tools;
+    agent.state.tools = enabled.filter(tool => plan.allows(tool, trusted));
+    const prompt = [instructions, options.bot && "You are Dots, a personal assistant.", coordinator && jobs.coordinator,
+      plan.instructions()].filter(Boolean).join("\n");
     const system = createInitialSystemMessage(prompt, agent.state.tools.map(toToolDeclaration))!;
     agent.state.messages = [system, ...agent.state.messages.filter(m => m.role !== "system")];
   }
@@ -168,6 +152,7 @@ export async function openRuntime(options: Options, config: Connection) {
     agent.state.tools = tools;
     agent.reset();
     plan.command("/plan off");
+    coordinator = false;
     configure();
   }
 
@@ -181,7 +166,7 @@ export async function openRuntime(options: Options, config: Connection) {
   let pendingSave = Promise.resolve();
   function persist() {
     if (!savedSession) return pendingSave;
-    const patch = { messages: agent.state.messages.slice(), plan: plan.snapshot() };
+    const patch = { messages: agent.state.messages.slice(), plan: plan.snapshot(), coordinator };
     pendingSave = pendingSave.then(async () => {
       const updated = await store.updateSession(savedSession.id, patch, revision);
       revision = updated.updatedAt;
@@ -211,12 +196,20 @@ export async function openRuntime(options: Options, config: Connection) {
     if (command === "/device") return "Device access: " + (revoke ? options.device : "off");
     if (command === "/memory") return JSON.stringify(await store.memories(project?.id));
     if (command === "/tasks") return JSON.stringify((await store.tasks()).filter(t => t.projectId === project?.id));
-    if (command.startsWith("/task ")) {
-      const goal = command.slice(6).trim();
-      if (!goal) return "Usage: /task <question>";
-      void execute(goal).then(t => notify(t.status + " " + t.id + "\n" + (t.result ?? "")), e => notify(e.message));
-      return "Started read-only research: " + goal;
+    if (/^\/coordinator(?:\s|$)/.test(command)) {
+      const mode = command.slice("/coordinator".length).trim();
+      if (!["", "status", "on", "off"].includes(mode)) return "Usage: /coordinator [on|off|status]";
+      const next = mode === "status" ? coordinator : mode ? mode === "on" : !coordinator;
+      if (next !== coordinator) {
+        if (agent.state.isStreaming) return "Wait for the current response before switching coordinator mode.";
+        if (next && delegateConflict) return "A tool named delegate is already registered.";
+        coordinator = next;
+        configure();
+        await persist();
+      }
+      return coordinator ? "Coordinator mode on (read-only workers)." : "Coordinator mode off.";
     }
+    if (/^\/(task|subagents)(?:\s|$)/.test(command)) return jobs.local(command, notify);
     for (const action of ["cancel", "pause", "resume"] as const) {
       if (command.startsWith("/" + action + " ")) {
         const ok = jobs[action](command.slice(action.length + 2).trim());
@@ -246,7 +239,8 @@ export async function openRuntime(options: Options, config: Connection) {
     await pendingSave;
   }
   return {
-    agent, local, persist, execute, close, clear, planCommand,
+    agent, local, persist, execute: jobs.execute, close, clear, planCommand,
+    coordinating: () => coordinator,
     planning: plan.active,
     canQueue: () => accepting !== undefined && !accepting.aborted,
     connectApprover(handler: Approver) { approve = handler; },

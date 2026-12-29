@@ -93,7 +93,9 @@ Use `--access` separately from `--read`. Browser tools require a local Chrome or
 
 ## Dots and tasks
 
-Start `dots --bot --access read` to let Dots delegate research to read-only agents. Use `/task <question>` for independent background research, `/tasks` for progress, and `/pause <id>`, `/resume <id>`, or `/cancel <id>` for local jobs. Exiting the runtime stops its workers. Results remain available through `dots tasks <id>`.
+Start `dots --bot --access read` or enter `/coordinator on` in the terminal to have the main agent delegate independent research questions and review the results. Workers receive the question, project instructions and authorized read tools. The main agent keeps its existing grants. Use `/coordinator` to toggle, `/coordinator status` to inspect the mode or `/coordinator off` to stop automatic delegation. Saved sessions retain the mode. Clearing or branching starts with it off.
+
+Use `/subagents <question>` or `/task <question>` to start read-only research in either mode. Submit multiple questions to run them concurrently. Use `/subagents` for this session's workers, `/tasks` for project tasks, and `/pause <id>`, `/resume <id>`, or `/cancel <id>` for local jobs. Switching modes leaves existing jobs running. Exiting the runtime stops its workers. Results remain available through `dots tasks <id>`.
 
 For scripts, `dots exec "question"` prints a response. `dots --access read task "question"` records a read-only task and prints its JSON result.
 
