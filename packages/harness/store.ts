@@ -15,6 +15,7 @@ export type Session = Entry & {
   model?: string;
   mode?: "text" | "live";
   plan?: PlanState;
+  coordinator?: boolean;
   archived: boolean;
   messages: AgentMessage[];
 };
@@ -177,6 +178,7 @@ export class Store {
     const data = JSON.parse(await readFile(path, "utf8"));
     if (data?.id !== id || !Number.isFinite(data.updatedAt)) throw new Error("Invalid " + kind + " record.");
     if (kind === "session") {
+      if (data.coordinator !== undefined && typeof data.coordinator !== "boolean") throw new Error("Invalid coordinator mode.");
       if (data.plan !== undefined && !isPlanState(data.plan)) throw new Error("Invalid session plan.");
       data.messages = data.messages.filter((m: AgentMessage) => m.role !== "system");
     }
@@ -270,7 +272,7 @@ export class Store {
       return message;
     });
     return this.save("session", { id, updatedAt, name: required(name), projectId, cwd, mode, model,
-      plan: input.plan, archived, messages: transcript });
+      plan: input.plan, coordinator: input.coordinator, archived, messages: transcript });
   }
 
   createSession(input: SessionInput) {
@@ -295,7 +297,7 @@ export class Store {
         throw new Error("Branch at a complete message boundary.");
       }
       return this.saveSession(randomUUID(), { ...source, name: name ?? source.name + " (branch)",
-        plan: undefined, archived: false, messages: source.messages.slice(0, end) });
+        plan: undefined, coordinator: undefined, archived: false, messages: source.messages.slice(0, end) });
     });
   }
 

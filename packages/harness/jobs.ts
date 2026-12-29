@@ -9,13 +9,17 @@ type Control = {
 
 const readable = new Set(["read_file", "read", "glob", "search"]);
 
-export function createJobs(store: Store, createWorker: () => Promise<Agent>, sessionId?: string, projectId?: string) {
+export function createJobs(
+  store: Store, createWorker: () => Promise<Agent>, sessionId?: string, projectId?: string,
+  onCreated?: (task: Task) => void,
+) {
   const stopped = new AbortController();
   const workers = new Map<string, Control>();
   const running = new Set<Promise<Task>>();
 
   async function research(goal: string, parent?: AbortSignal, queued?: Task) {
     const task = queued ?? await store.createTask(goal, sessionId, projectId);
+    onCreated?.(task);
     const cancel = new AbortController();
     const signals = [stopped.signal, cancel.signal];
     if (parent) signals.push(parent);

@@ -22,6 +22,8 @@ const commands = [
   { name: "project", description: "List attached directories and access" },
   { name: "memory", description: "Show memories for this scope" },
   { name: "compact", description: "Replace conversation context with a summary" },
+  { name: "coordinator", description: "Toggle read-only delegation with /coordinator [on|off|status]" },
+  { name: "subagents", description: "List session workers or start read-only research with /subagents <question>" },
   { name: "tasks", description: "Show recorded research tasks" },
   { name: "task", description: "Start read-only research with /task <question>" },
   { name: "cancel", description: "Stop a local task with /cancel <id>" },
@@ -135,6 +137,7 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
     if (content) note(strong(message.role === "user" ? "You" : "dots.code") + "  " + clean(content));
   }
 
+  if (runtime?.coordinating()) notify("Coordinator mode on (read-only workers). Use /subagents to view progress.");
   if (runtime?.planning()) notify("Plan mode on (read-only). Use /plan status to review.");
   const loader = new Loader(ui, mint, muted, "Thinking");
   const tools = new Map<string, Text>();
@@ -254,7 +257,7 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
       runtime?.connectApprover(server.requestApproval);
       return notify("Private pairing link (expires in 2 minutes)\n" + remote.url);
     }
-    if (runtime && /^\/(project|device|memory|tasks|task|pause|resume|cancel|compact)(?: |$)/.test(text)) {
+    if (runtime && /^\/(project|device|memory|tasks|task|coordinator|subagents|pause|resume|cancel|compact)(?: |$)/.test(text)) {
       if (text === "/compact") {
         compacting = true;
         notify("Compacting · Esc cancel");
