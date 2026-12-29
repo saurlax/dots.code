@@ -4,7 +4,7 @@ Text and Live are interaction modes of the same [session](runtime/projects.md). 
 
 ## Text
 
-Text follows a turn-based loop of user input, streamed model output, tool execution, and feedback until the agent finishes or needs input. Messages can include media.
+Text follows a turn-based loop of user input, streamed model output, tool execution, and feedback until the agent finishes or needs input. Messages can include media and [session references](runtime/session-references.md) selected by title or dragged into the Web composer.
 
 | User action | Observable behavior |
 | --- | --- |
@@ -28,6 +28,8 @@ A native real-time model can handle audio, visual input, and tool requests direc
 Switching modes keeps the session identity. By default, retain confirmed conversation content and necessary action results. Exclude raw audio and video from long-term memory.
 
 ## Remote Control
+
+The proposed [browser and desktop controls](runtime/interactive-targets.md#live-viewing-and-takeover) expose independent viewing, takeover and return controls within each authorized Environment.
 
 An authenticated client pairs with a runtime over a local network, a remote connection, or an optional relay. The runtime records the client's access scope and supports revocation. Authorized operations include viewing progress, inspecting changes, sending instructions, responding to approval requests, pausing or cancelling tasks, and receiving notifications.
 

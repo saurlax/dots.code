@@ -4,9 +4,11 @@ The harness coordinates inference, context, tool discovery, execution, and feedb
 
 ## Tools and extensions
 
+Reuse official Pi capabilities for the agent framework. dots.code maintains [first-party extensions](proposals/pi.md#first-party-extensions) for planning, goals and subagents. The host enforces grants and cancellation across all workflows.
+
 Core capabilities include file search and editing, shell and background processes, web retrieval, browser automation, device control, agent coordination, user questions, and approval requests. Skills supply procedures. MCP servers and plugins contribute tools. Hooks can participate in the execution lifecycle.
 
-Keep frequently used tools available within the context budget. Defer other definitions to tool search and load matching signatures when needed. Discovery grants no execution rights.
+Keep frequently used tools available within the context budget. Defer other definitions to tool search and load matching signatures when needed. Tool discovery follows the selected [Environment capabilities](runtime/environments.md#capabilities). Discovery grants no execution rights.
 
 ## Programmatic tool calling (PTC)
 

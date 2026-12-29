@@ -28,11 +28,29 @@ Project settings cover its name, icon, description, default model, agent configu
 
 1. Create an independent session or select a project. A session belongs to at most one project at a time.
 2. From a CLI directory, offer matching projects. If several match, let the user choose before applying project-specific settings. A temporary session can start without registration and join a project later.
-3. Bind the session to an [execution environment](environments.md) when it needs one. Several sessions can use the same environment.
+3. Select a default [execution environment](environments.md) when needed. A session can attach additional environments and share an environment with other sessions.
 4. Retain the session identity, messages, model and agent choices, interaction mode, task references, tool records, and compaction history across reconnects. Recheck live resources and grants on resume.
-5. Users can rename, branch, archive, or delete a session. A branch starts a distinct conversation from the selected history point. Branching a conversation alone leaves the files shared.
+5. Users can rename, branch, fork, archive, or delete a session. History operations alone leave the files shared.
 
 Changing clients or interaction modes continues the conversation. Closing a conversation view leaves the lifecycle of [delegated tasks](tasks.md) under runtime control.
+
+A message can [reference another session](session-references.md) by stable identity. The destination keeps its own history, project, tasks and grants.
+
+## Proposed Pi session model
+
+Follow [Pi sessions](https://github.com/earendil-works/pi/blob/v1.11.0/packages/coding-agent/docs/sessions.md). A Session has one entry tree and one active leaf. Each entry identifies its parent. The active path supplies the conversation context after compaction. One active main agent advances the selected path. Parallel independent conversations use separate Sessions that can share an Environment.
+
+| Operation | Identity and history |
+| --- | --- |
+| Resume | Continue the same Session at its active leaf |
+| Tree navigation | Select an earlier entry in the same Session. Continuing creates a new path and preserves the previous one. |
+| Fork | Start a new Session from an earlier user message, ready to revise that input |
+| Clone | Copy the active branch into a new Session |
+| Delegate | Associate child work with a task and, when exposed by `dots-subagents`, its own child Session |
+
+The proposed SDK host uses Pi's SessionManager as the authority for finalized entries and branch selection. Keep project membership, Environment references and access policy in dots.code. A run ID can correlate an [automation request](../proposals/automation.md) with execution events. Recovery attempts belong to execution records. Neither requires an additional conversation container.
+
+Preserve existing saved IDs and the independent-copy behavior of `dots sessions branch`. A migration maps legacy linear history to a single path and verifies turn ordering, tool results and resume before switching storage. Keep `/resume <id>` for paused tasks until the client resolves its naming conflict with the Pi session picker.
 
 ## Memory
 

@@ -2,6 +2,10 @@
 
 Dots maintains a continuing personal identity, preferences, and working memory across sessions. It answers directly, coordinates projects, and reviews delegated results. Users can inspect an individual task or work directly with its agent.
 
+Dots has a personal conversation independent of the selected project. Opening a project changes the user's view while preserving that conversation. Dots can follow up on authorized work across projects and bring decisions and results back to the user. Each handoff identifies its destination project and session. Access is checked separately for each project.
+
+The optional [Coordinator mode](../proposals/work.md#project-coordination) handles worker assignments inside a single project. A user can start a project session directly, and Dots can delegate to an ordinary session with this mode off.
+
 ## Delegation
 
 Dots can handle a short question or an interactive device operation directly. For longer jobs it can delegate implementation, exploration, review, or verification to specialized or user-defined agents. Each assignment carries a goal, completion criteria, context, resource budget, and bounded permissions.

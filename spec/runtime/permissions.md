@@ -15,6 +15,8 @@ Access categories include file reads and writes, command execution, network acce
 
 ## Device capabilities
 
+The [browser and desktop proposal](interactive-targets.md) applies these grants to Environment capabilities, target selection, streaming, exclusive input and human takeover.
+
 Observation includes screenshots, continuous screen capture, window metadata, accessibility information, cursor position, clipboard reads, camera, and microphone. Control includes mouse actions, keyboard input, scrolling, window management, application launch, clipboard writes, browser controls, and platform automation.
 
 Text can inspect and operate a device turn by turn. Live can combine continuous observation with spoken corrections. Capture and input control are separately authorized, and users can see which capabilities are active.
