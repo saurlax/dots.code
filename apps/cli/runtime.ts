@@ -1,10 +1,12 @@
+import { existsSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Agent, AgentTool } from "@earendil-works/pi-agent-core";
 import { createInitialSystemMessage, toToolDeclaration } from "@earendil-works/pi-ai";
 import { createSession, createSideSession } from "../../packages/harness/index.js";
 import type { Connection } from "../../packages/harness/providers.js";
+import { packageDir } from "./packages.js";
 import { checkout, store } from "./projects.js";
 import { createGoal } from "../../packages/dots-goal/index.js";
 import { createPlan } from "../../packages/dots-plan/index.js";
@@ -138,16 +140,33 @@ export async function openRuntime(options: Options, config: Connection) {
     await Promise.all([mcp?.close(), browser?.close()]);
     throw new Error("Duplicate tool name.");
   }
+  let coding: Awaited<ReturnType<typeof import("./coding.js").openCodingSession>>;
   function configure() {
     const enabled = coordinator ? [...tools, jobs.delegate] : tools;
     agent.state.tools = enabled.filter(tool => plan.allows(tool, trusted));
     const prompt = [instructions, options.bot && "You are Dots, a personal assistant.", coordinator && jobs.coordinator,
       plan.instructions()].filter(Boolean).join("\n");
+    coding?.configure(prompt, agent.state.tools);
     const system = createInitialSystemMessage(prompt, agent.state.tools.map(toToolDeclaration))!;
     agent.state.messages = [system, ...agent.state.messages.filter(m => m.role !== "system")];
   }
   agent.state.messages = saved?.messages ?? [];
   configure();
+  if (existsSync(join(packageDir(), "settings.json"))) {
+    try {
+      const { openCodingSession } = await import("./coding.js");
+      coding = await openCodingSession(agent, config, root, delegateConflict ? tools : [...tools, jobs.delegate],
+        plan.active, !!options.rcApprove || !!options.plugin);
+      if (coding) configure();
+    } catch (error) {
+      revoke?.();
+      await Promise.all([jobs.close(), mcp?.close(), browser?.close()]);
+      throw error;
+    }
+  }
+  function prompt(text: string, expand = false, notify?: (message: string) => void) {
+    return coding ? coding.prompt(text, expand && !plan.active(), notify) : agent.prompt(text);
+  }
 
   function clear() {
     // Reset storage even for tools hidden while planning.
@@ -157,6 +176,7 @@ export async function openRuntime(options: Options, config: Connection) {
     plan.command("/plan off");
     coordinator = false;
     configure();
+    coding?.reset(agent.state.messages);
   }
 
   function planCommand(text: string) {
@@ -177,9 +197,9 @@ export async function openRuntime(options: Options, config: Connection) {
     return pendingSave;
   }
   let goalRun: Promise<void> | undefined;
-  function runGoal(prompt: string, notify: (message: string) => void) {
+  function runGoal(input: string, notify: (message: string) => void) {
     // The last agent_end saves the response before the goal evaluates its completion evidence.
-    goalRun = goal.run(agent, prompt, notify).finally(persist);
+    goalRun = goal.run(agent, input, notify, text => prompt(text, false, notify)).finally(persist);
     return goalRun;
   }
   // Pi stays streaming while agent_end listeners settle, after queue consumption ends.
@@ -237,6 +257,7 @@ export async function openRuntime(options: Options, config: Connection) {
       const summary = answer(branch);
       if (!summary) return "Compaction failed. Conversation retained.";
       agent.state.messages = [agent.state.messages[0], { role: "user", content: "Prior conversation summary:\n" + summary, timestamp: Date.now() }];
+      coding?.reset(agent.state.messages);
       await persist();
       return "Compacted context.\n" + summary;
     }
@@ -246,9 +267,15 @@ export async function openRuntime(options: Options, config: Connection) {
     revoke?.();
     summaryAgent?.abort();
     await Promise.all([jobs.close(), mcp?.close(), browser?.close(), agent.waitForIdle(), goalRun]);
+    await coding?.close();
     await pendingSave;
   }
   return {
+    prompt, extensionCommands: coding?.commands ?? [],
+    abort() {
+      if (coding) void coding.abort();
+      else agent.abort();
+    },
     agent, local, persist, execute: jobs.execute, close, clear, planCommand,
     goalCommand: (text: string, busy: boolean) => goal.command(text, busy || agent.state.isStreaming, plan.active()),
     goalStatus: () => goal.snapshot() && goal.status(),

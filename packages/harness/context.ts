@@ -2,7 +2,10 @@ import type { Agent, AgentMessage } from "@earendil-works/pi-agent-core";
 import { estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 
 function cost(message: AgentMessage) {
-  return estimateMessageTokens(message) + 12;
+  if (message.role === "assistant" || message.role === "system" || message.role === "user" || message.role === "toolResult") {
+    return estimateMessageTokens(message) + 12;
+  }
+  return Math.ceil(JSON.stringify(message).length / 3) + 12;
 }
 
 function excerpt(message: Extract<AgentMessage, { role: "toolResult" }>, chars: number): AgentMessage {

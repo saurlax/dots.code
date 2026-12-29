@@ -99,6 +99,23 @@ Use `/goal clear` to remove the objective while keeping the conversation and any
 
 Use `--access` separately from `--read`. Browser tools require a local Chrome or Edge installation and disable page scripts, downloads, and redirects. MCP configuration follows `{"mcpServers":{"example":{"command":"example-server","args":["--stdio"]}}}`. Only use trusted servers and plugins. They run independently of project file restrictions.
 
+## Pi packages
+
+Install a trusted [Pi package](https://github.com/earendil-works/pi/blob/v1.11.0/packages/coding-agent/docs/packages.md) from a local directory, extension file, npm or Git. Installing an extension authorizes its code to run with your user privileges in future chats. Review the source first. Local paths stay linked to their original files.
+
+```sh
+dots install ./my-package
+dots list
+dots
+dots remove ./my-package
+```
+
+For registry and Git sources, use `npm:package-name@version` or `git:github.com/owner/repository@ref`. Use the source shown by `dots list` to remove it. Restart the chat to pick up changes.
+
+dots.code uses `~/.dots` as Pi's agent directory. Package registrations live in `~/.dots/settings.json`, with managed packages under `npm/` and `git/`. Only explicitly registered packages load. Project and global Pi extensions stay separate. Existing `--plugin` files still use the dots.code hook interface.
+
+Installed packages can provide tools, hooks, skills, prompt templates and terminal commands. Type `/` to browse commands. Run extension commands locally while idle and outside plan mode. The terminal supports text notifications. Pi-specific interactive widgets, theme switching and extension-private history across restarts are outside this integration. Plan mode limits the model's tools. Installed extension code retains host privileges.
+
 ## Dots and tasks
 
 Start `dots --bot --access read` or enter `/coordinator on` in the terminal to have the main agent delegate independent research questions and review the results. Workers receive the question, project instructions and authorized read tools. The main agent keeps its existing grants. Use `/coordinator` to toggle, `/coordinator status` to inspect the mode or `/coordinator off` to stop automatic delegation. Saved sessions retain the mode. Clearing or branching starts with it off.

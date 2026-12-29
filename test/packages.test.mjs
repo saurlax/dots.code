@@ -1,0 +1,150 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
+
+async function profile(t) {
+  const home = await mkdtemp(join(tmpdir(), "dots-packages-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const project = join(home, "project");
+  await mkdir(project);
+  const agent = join(home, ".dots");
+  const env = { HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: join(home, ".pi", "agent") };
+  const invoke = async source => {
+    const script = `
+      import { Command } from "commander";
+      import { DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-coding-agent";
+      import { registerPackages, installedResources, packageDir } from "./dist/apps/cli/packages.js";
+      process.chdir(${JSON.stringify(project)});
+      const cli = new Command();
+      registerPackages(cli);
+      const command = (...args) => cli.parseAsync(args, { from: "user" });
+      ${source}
+    `;
+    const args = process.versions.bun ? ["--no-env-file"] : ["--input-type=module"];
+    return run(process.execPath, [...args, "-e", script], { env, windowsHide: true, timeout: 30000 });
+  };
+  return { project, agent, invoke, global: env.PI_CODING_AGENT_DIR };
+}
+
+test("package commands trust only explicitly registered packages and leave local sources intact", { timeout: 30000 }, async t => {
+  const { project, global, agent, invoke } = await profile(t);
+  const local = join(project, "my package");
+  const file = join(local, "extension.js");
+  await mkdir(local);
+  await writeFile(join(local, "package.json"), JSON.stringify({ type: "module", pi: { extensions: ["./extension.js"] } }));
+  await writeFile(file, "export default function(pi) { pi.registerCommand('sample', {handler() {}}); }");
+  for (const dir of [global, join(project, ".pi")]) {
+    await mkdir(join(dir, "extensions"), { recursive: true });
+    await writeFile(join(dir, "settings.json"), JSON.stringify({ packages: ["./decoy.js"] }));
+    await writeFile(join(dir, "extensions", "untrusted.js"), "throw Error('Unexpected discovery')");
+  }
+  const { stdout } = await invoke(`
+    await command("install", ${JSON.stringify(local)});
+    await command("list");
+    const loader = new DefaultResourceLoader({
+      cwd: process.cwd(), agentDir: packageDir(), settingsManager: SettingsManager.inMemory({}, { projectTrusted: false }),
+      noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true,
+      ...await installedResources(),
+    });
+    await loader.reload();
+    const { extensions, errors } = loader.getExtensions();
+    console.log(JSON.stringify([errors, extensions.map(e => [...e.commands.keys()])]));
+    await command("remove", "./my package");
+    await command("list");
+  `);
+  assert.match(stdout, /my package/);
+  assert.match(stdout, /\[\[\],\[\["sample"\]\]\]/);
+  assert.doesNotMatch(stdout, /decoy/);
+  assert.match(stdout, /No packages installed/);
+  assert.deepEqual(JSON.parse(await readFile(join(agent, "settings.json"), "utf8")).packages, []);
+  assert.match(await readFile(file, "utf8"), /sample/);
+});
+
+test("missing packages stay missing and unregistered Git checkouts cannot be removed", { timeout: 30000 }, async t => {
+  const { invoke, agent } = await profile(t);
+  const git = join(agent, "git", "example.org", "team", "existing");
+  await mkdir(git, { recursive: true });
+  await writeFile(join(git, "README.md"), "keep");
+  await writeFile(join(agent, "settings.json"), JSON.stringify({ packages: ["npm:absent", "git:example.org/team/missing"] }));
+  const { stdout } = await invoke(`
+    await command("list");
+    console.log("Loaded", (await installedResources()).additionalExtensionPaths.length);
+    for (const args of [["remove", "git:example.org/team/existing"], ["install", "npm:../other"], ["install", "git:example.org/team/existing@ref/../../other"]]) {
+      try { await command(...args); } catch (error) { console.log(error.message); }
+    }
+  `);
+  assert.match(stdout, /npm:absent \(missing\)/);
+  assert.match(stdout, /git:example.org\/team\/missing \(missing\)/);
+  assert.match(stdout, /Loaded 0/);
+  assert.match(stdout, /Package not installed/);
+  assert.equal(stdout.match(/Use npm:name/g)?.length, 2);
+  assert.equal(await readFile(join(git, "README.md"), "utf8"), "keep");
+});
+
+test("the dots runtime loads explicit Pi tools and commands while preserving plan restrictions", { timeout: 30000 }, async t => {
+  const { project, invoke } = await profile(t);
+  await mkdir(join(project, ".pi"));
+  await writeFile(join(project, ".pi", "APPEND_SYSTEM.md"), "Untrusted system prompt");
+  await writeFile(join(project, "AGENTS.md"), "Untrusted instructions");
+  await writeFile(join(project, "sample.ts"), `
+    export default function(pi) {
+      pi.registerCommand("sample", { handler(args, ctx) { ctx.ui.notify("hello " + args); } });
+      pi.registerTool({
+        name: "sample_tool", label: "Sample", description: "Sample tool",
+        parameters: { type: "object", properties: {} },
+        async execute() { return { content: [{ type: "text", text: "extension result" }], details: {} }; }
+      });
+    }
+  `);
+  const { stdout } = await invoke(`
+    import assert from "node:assert/strict";
+    import { sep } from "node:path";
+    import { createSideSession } from "./dist/packages/harness/index.js";
+    import { openRuntime } from "./dist/apps/cli/runtime.js";
+    import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+    await command("install", "./sample.ts");
+    const runtime = await openRuntime({ access: "read", ptc: true, rcApprove: true }, { model: "local", baseUrl: "http://localhost" });
+    const approvals = [];
+    runtime.connectApprover(async name => { approvals.push(name); return true; });
+    const active = () => runtime.agent.state.tools.map(tool => tool.name);
+    assert.ok(runtime.extensionCommands.some(c => c.name === "sample"));
+    await runtime.prompt("/sample world", true, console.log);
+    assert.ok(active().includes("sample_tool"));
+    assert.ok(!active().includes("bash"));
+    assert.deepEqual(createSideSession(runtime.agent).state.tools.map(tool => tool.name).sort(), ["glob", "read", "search"]);
+    runtime.planCommand("/plan");
+    assert.deepEqual(active().sort(), ["glob","read","search"]);
+    runtime.planCommand("/plan off");
+    assert.ok(active().includes("sample_tool"));
+    let turn = 0;
+    runtime.agent.streamFunction = (model, context) => {
+      assert.doesNotMatch(JSON.stringify(context.messages), /Untrusted system prompt|Untrusted instructions/);
+      assert.ok(!JSON.stringify(context.messages).includes(process.cwd().split(sep).join("/")));
+      const stream = createAssistantMessageEventStream();
+      const stopReason = turn++ === 0 ? "toolUse" : "stop";
+      const content = stopReason === "stop" ? [{ type: "text", text: "done" }] :
+        [{ type: "toolCall", id: "call", name: "sample_tool", arguments: {} }];
+      stream.push({ type: "done", reason: stopReason, message: {
+        role: "assistant", content, timestamp: Date.now(), stopReason, model: model.id, provider: model.provider, api: model.api,
+        usage: { input: 1, output: 1, totalTokens: 2, cacheRead: 0, cacheWrite: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      } });
+      return stream;
+    };
+    await runtime.prompt("run sample");
+    const result = runtime.agent.state.messages.find(m => m.role === "toolResult");
+    assert.equal(result.content[0].text, "extension result");
+    assert.deepEqual(approvals, ["sample_tool"]);
+    runtime.clear();
+    await runtime.prompt("new context");
+    assert.doesNotMatch(JSON.stringify(runtime.agent.state.messages), /run sample/);
+    await runtime.close();
+  `);
+  assert.match(stdout, /hello world/);
+});

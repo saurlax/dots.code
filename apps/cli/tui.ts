@@ -11,7 +11,7 @@ import { createSideSession } from "../../packages/harness/index.js";
 import { requestError, type Runtime } from "./runtime.js";
 import type { startRemote } from "./remote.js";
 
-const commands = [
+const builtins = [
   { name: "help", description: "Show commands and shortcuts" },
   { name: "model", description: "Show the current model and context limit" },
   { name: "steer", description: "Correct the running task with /steer <message>" },
@@ -67,6 +67,8 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
     selectList: { selectedPrefix: mint, selectedText: strong, description: muted, scrollInfo: muted, noMatch: muted },
   }, { paddingX: 1 });
   // Limit completion to commands. File access stays explicit through --read.
+  const extensions = (runtime?.extensionCommands ?? []).filter(c => !builtins.some(b => b.name === c.name));
+  const commands = [...builtins, ...extensions];
   const completion = new CombinedAutocompleteProvider(commands, process.cwd());
   editor.setAutocompleteProvider({
     triggerCharacters: ["/"],
@@ -224,6 +226,10 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
     const steer = /^\/steer(?:\s|$)/.test(text);
     if (text === "/exit") return exit();
     if (compacting && text !== "/device off" && text !== "/remote-control off") return notify("Compacting. Send again when ready.");
+    const extensionCommand = text.startsWith("/") && extensions.some(c => c.name === text.split(" ", 1)[0].slice(1));
+    if (extensionCommand && (busy || runtime?.planning())) {
+      return notify("Extension commands require an idle session outside plan mode.");
+    }
     let goalPrompt: string | undefined;
     if (runtime && /^\/goal(?:\s|$)/.test(text)) {
       const result = runtime.goalCommand(text, busy);
@@ -337,7 +343,10 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
       ui.requestRender();
       try {
         if (runtime && goalPrompt) await runtime.runGoal(goalPrompt, notify);
-        else await agent.prompt(prompt ?? text);
+        else if (runtime) {
+          if (extensionCommand) pending = 0;
+          await runtime.prompt(prompt ?? text, !fromRemote && !prompt, notify);
+        } else await agent.prompt(prompt ?? text);
         if (cancelled) note(muted("Cancelled"));
         else if (agent.state.errorMessage) {
           note(warning(requestError(agent.state.errorMessage)));
@@ -364,7 +373,8 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
     agent.clearAllQueues();
     if (busy) {
       runtime?.pauseGoal("Cancelled. Use /goal resume to continue.");
-      agent.abort();
+      if (runtime) runtime.abort();
+      else agent.abort();
     }
     side?.abort();
     runtime?.cancelSummary();
