@@ -1,0 +1,28 @@
+{
+  "name": "@dots-code/docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev --webpack",
+    "build": "next build --webpack && node normalize-export.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/space-grotesk": "6.0.1",
+    "fumadocs-core": "17.0.7",
+    "fumadocs-mdx": "16.1.7",
+    "fumadocs-ui": "17.0.7",
+    "lucide-react": "1.96.0",
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/mdx": "^2",
+    "@types/node": "^24",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "^6"
+  }
+}

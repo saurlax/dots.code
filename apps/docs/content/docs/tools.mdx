@@ -1,0 +1,31 @@
+---
+title: Tool permissions
+description: Choose which files, programs and devices the agent can use.
+---
+
+## File access
+
+File access starts disabled. Use `--read` for snapshots or choose one live access level.
+
+| Option | Capabilities |
+| --- | --- |
+| `--access read` | Read and search files in the active directories. |
+| `--access write` | Also create files and replace unique text matches. |
+| `--access shell` | Also execute unrestricted commands as your user, including outside the Project. |
+
+```sh
+dots --access read --ptc -p "Find the entry points and summarize their responsibilities."
+```
+
+The `--ptc` option lets the model combine granted tools in a QuickJS program. Its temporary storage belongs to the session.
+
+## Extensions
+
+Load instructions with `--skill path/to/SKILL.md`. Repeat the flag to include additional skills.
+Use `--mcp servers.json` for trusted stdio servers or `--plugin extension.mjs` for local JavaScript tools and hooks. Both run with host privileges.
+
+## Browser and device
+
+Use `--browser http://localhost:5173` to inspect static HTML on one origin in Edge or Chrome. Page scripts, downloads and redirects are disabled.
+
+On Windows, `--device observe` enables UI inspection and screenshot capture with an image-capable model. `--device control` also allows actions such as clicks and text entry. Confirm each action on the host. In the terminal chat, use `/device off` to revoke access.

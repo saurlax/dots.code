@@ -1,0 +1,34 @@
+---
+title: Web UI and Live
+description: Pair a browser, start a voice conversation and control a terminal session.
+---
+
+## Open the Web UI
+
+```sh
+dots web
+```
+
+Open the private link printed by the CLI within two minutes. Each link pairs one browser. Press Ctrl+C on the host to stop the server.
+
+## Start Live
+
+With the composer empty, select the waveform and allow microphone access. Speak to interrupt playback. Say “stop” to cancel the current task. Select **End Live** to turn off the microphone.
+
+Live uses browser speech recognition and speech synthesis. Recognition may use an online service. Device control requires a separate host grant.
+
+## Remote Control
+
+Run `dots remote-control` to start a terminal chat with pairing enabled. In an existing chat, use `/remote-control` to generate a link or `/remote-control off` to revoke access.
+
+The browser shares the host session and its grants. To review proposed writes in the browser, start the session with the following command.
+
+```sh
+dots --access write --rc-approve remote-control
+```
+
+Approvals apply once. Disconnecting or waiting 60 seconds denies the pending action.
+
+## Pair a phone
+
+The server listens on loopback by default. For a phone on your private network, set `DOTS_RC_HOST` to the host's private IPv4 address. Set `DOTS_RC_CERT` and `DOTS_RC_KEY` to the PEM certificate and key paths. The phone must trust the certificate for that address. Run `dots web` and open the new link on the phone.

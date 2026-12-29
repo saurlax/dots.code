@@ -1,0 +1,42 @@
+---
+title: Projects and sessions
+description: Work across directories and continue a saved conversation.
+---
+
+## Group directories
+
+From a folder containing `web` and `api`, register both directories in one Project.
+
+```sh
+dots project create shop ./web ./api
+dots project show shop
+dots --project shop --access read --save onboarding
+```
+
+The first directory is primary. Type `/project` to check the active roots. Use `dots project primary shop ./api` to change the primary directory. Saved conversations require their original primary path.
+
+## Resume or branch
+
+Exit the chat and run `dots sessions`. Replace `<id>` with the saved session ID.
+
+```sh
+dots --access read resume <id>
+dots sessions branch <id> experiment
+```
+
+Resume sends the saved history to your configured provider. Grant tools again on each launch. The CLI stores transcripts, tool results, memories and tasks in plaintext under `~/.dots/state`.
+
+## Use a separate checkout
+
+For a Git project, create a detached worktree at HEAD.
+
+```sh
+dots project worktree shop ../experiment
+dots --project shop --worktree ../experiment --access write
+```
+
+Only the primary repository changes checkout. Writes to secondary directories still affect the shared files.
+
+## Project memory
+
+Save a preference with `dots --project shop memory add "Prefer small patches"`. Start `dots --project shop --memory` to include those notes in the conversation. Omit `--project` to use personal memory.

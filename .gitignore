@@ -4,6 +4,11 @@ bun.lockb
 dist/
 apps/web/.next/
 apps/web/out/
+apps/docs/.next/
+apps/docs/.source/
+apps/docs/out/
+apps/docs/next-env.d.ts
+apps/docs/public/brand/
 apps/cli/web-assets.json
 .env
 .env.*

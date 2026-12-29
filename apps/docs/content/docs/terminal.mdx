@@ -1,0 +1,32 @@
+---
+title: Terminal chat
+description: Follow up, redirect a running task or ask a separate question.
+---
+
+## During a response
+
+| Input | What happens |
+| --- | --- |
+| Enter | Queue your next message. |
+| Ctrl+J | Insert a line break. |
+| `/steer Focus on the API` | Correct the current task at the next opportunity, before queued messages. |
+| `/btw What does this function return?` | Ask a read-only side question without adding the answer to the main conversation. |
+| Esc | Cancel active requests and discard pending messages. |
+
+## Check usage
+
+Run `/context` for the context limit and latest reported input size. Use `/usage` for token totals including side questions since the last `/clear`.
+Run `/compact` to replace the conversation with a summary. Branch a saved session first to preserve the original.
+
+## Delegate research
+
+Start `dots --bot --access read` to let Dots delegate read-only research. In chat, start a separate task with `/task Trace the config loader` and inspect progress with `/tasks`.
+Use `/pause <id>`, `/resume <id>` or `/cancel <id>` to control a local worker. Exiting stops local workers.
+
+To keep a worker running after the terminal closes, use a separate process.
+
+```sh
+dots --access read background "Trace the config loader"
+```
+
+Use the returned ID with `dots tasks <id>` to inspect results or `dots cancel <id>` to request cancellation.
