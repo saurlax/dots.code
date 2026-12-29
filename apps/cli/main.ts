@@ -2,8 +2,10 @@
 import http from "node:http";
 import { createInterface } from "node:readline/promises";
 import { stripVTControlCharacters } from "node:util";
-import { Command, Option } from "commander";
+import { Command, InvalidArgumentError, Option } from "commander";
 import pkg from "../../package.json" with { type: "json" };
+import { bundledNames } from "./extensions.js";
+import { registerPackages } from "./packages.js";
 import { registerProjects } from "./projects.js";
 import { registerBackground } from "./background.js";
 import { openRuntime, requestError, resolveRoots, type Options } from "./runtime.js";
@@ -25,6 +27,11 @@ const program = new Command()
   .option("--ptc", "enable sandboxed programmatic tool calling")
   .option("--rc-approve", "require paired browser approval for each write or external action")
   .option("--memory", "include saved memories for this scope")
+  .option("--disable-extension <name>", "disable for this launch (repeatable): " + bundledNames.join(", "),
+    (name: string, names: string[] = []) => {
+      if (!bundledNames.includes(name)) throw new InvalidArgumentError("Expected " + bundledNames.join(", "));
+      return [...names, name];
+    })
   .option("--bot", "enable Dots and read-only delegation")
   .option("--mcp <file>", "launch trusted stdio servers from a JSON configuration")
   .option("--plugin <file>", "load trusted local JavaScript tools and hooks with host privileges")
@@ -50,6 +57,7 @@ const program = new Command()
     return chat(words, options);
   });
 
+registerPackages(program);
 registerProjects(program);
 registerBackground(program);
 program.command("resume <id>").description("Resume a saved session with fresh permissions")
@@ -64,14 +72,14 @@ program.command("review").description("Send local Git changes for review across 
     if (options.access && options.access !== "read" || options.device || options.plugin || options.mcp || options.browser) {
       throw new Error("Review supports read-only project access.");
     }
-    await chat([await reviewPrompt(roots)], options);
+    await chat([await reviewPrompt(roots)], { ...options, readOnlyTask: true });
   });
 program.command("task <goal>").description("Run and record a read-only research task")
   .action(async goal => {
     const config = await loadConfig("print");
     if (!config) return;
-    const { project, worktree, access, resume } = program.opts();
-    const runtime = await openRuntime({ project, worktree, access: access && "read", resume }, config);
+    const { project, worktree, access, resume, disableExtension } = program.opts();
+    const runtime = await openRuntime({ project, worktree, disableExtension, readOnlyTask: true, access: access && "read", resume }, config);
     const controller = new AbortController();
     const cancel = () => controller.abort();
     process.once("SIGINT", cancel);
@@ -149,16 +157,21 @@ async function chat(words: string[], options: Options, remote?: "remote-control"
   }
   if (remote === "web") {
     const { startRemote } = await import("./remote.js");
-    const cancel = () => { agent.clearAllQueues(); agent.abort(); };
+    const cancel = () => { agent.clearAllQueues(); runtime.abort(); };
     const done = Promise.withResolvers<void>();
+    let submitting = false;
     const server = await startRemote({
       agent, cancel, onClose: done.resolve,
       submit(text) {
         const steer = text.startsWith("/steer ");
         const content = steer ? text.slice(7) : text;
         if (!agent.state.isStreaming) {
-          if (steer) return false;
-          void agent.prompt(content).catch(() => console.error("Remote prompt failed.")).finally(() => agent.clearAllQueues());
+          if (steer || submitting) return false;
+          submitting = true;
+          void runtime.prompt(content).catch(() => console.error("Remote prompt failed.")).finally(() => {
+            agent.clearAllQueues();
+            submitting = false;
+          });
         } else {
           if (!runtime.canQueue()) return false;
           const message = { role: "user" as const, content, timestamp: Date.now() };
@@ -183,7 +196,7 @@ async function chat(words: string[], options: Options, remote?: "remote-control"
     }
   });
   const ask = async (text: string) => {
-    await agent.prompt(text);
+    await runtime.prompt(text, prompt === undefined);
     process.stdout.write("\n");
     if (agent.state.errorMessage && !process.exitCode) {
       throw new Error(requestError(agent.state.errorMessage));
@@ -191,7 +204,7 @@ async function chat(words: string[], options: Options, remote?: "remote-control"
   };
   const cancel = () => {
     process.exitCode = 130;
-    agent.abort();
+    runtime.abort();
   };
   process.on("SIGINT", cancel);
   if (prompt !== undefined) return ask(prompt).finally(() => runtime.close());

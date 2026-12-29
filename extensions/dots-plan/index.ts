@@ -1,3 +1,4 @@
+import type { ExtensionCommandContext, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 
 export interface PlanState {
@@ -71,3 +72,38 @@ export function createPlan(saved?: PlanState) {
     },
   };
 }
+
+export const commands = [
+  { name: "plan", description: "Draft a read-only plan: /plan [objective], status, approve or off" },
+] as const;
+
+type Context = Pick<ExtensionCommandContext, "isIdle"> & {
+  ui: Pick<ExtensionCommandContext["ui"], "notify">;
+  dots?: {
+    plan: ReturnType<typeof createPlan>;
+    configure(): void;
+    persist(): Promise<void>;
+    submit(prompt: string): void;
+  };
+};
+
+type Command = { description: string; handler(args: string, ctx: Context): Promise<void> };
+
+function register(pi: { registerCommand(name: string, command: Command): void }) {
+  const [{ name, description }] = commands;
+  pi.registerCommand(name, {
+    description,
+    async handler(args, ctx) {
+      const { dots, ui } = ctx;
+      if (!dots) return ui.notify("This extension requires the dots.code host.", "error");
+      if (!ctx.isIdle()) return ui.notify("Wait for the current response before changing plans.");
+      const result = dots.plan.command("/plan " + args);
+      dots.configure();
+      ui.notify(result.message);
+      if (result.prompt) dots.submit(result.prompt);
+      else await dots.persist();
+    },
+  });
+}
+
+export default register satisfies ExtensionFactory;

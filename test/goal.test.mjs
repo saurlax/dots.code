@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
-import { createGoal, isGoalState } from "../dist/packages/dots-goal/index.js";
+import { createGoal, isGoalState } from "../dist/extensions/dots-goal/index.js";
 import { createSession } from "../dist/packages/harness/index.js";
 
 async function scripted(...answers) {
@@ -143,8 +143,8 @@ test("a saved goal restores paused and saves its final evidence before close", a
       } });
       return stream;
     };
-    const { prompt } = runtime.goalCommand("/goal resume", false);
-    await runtime.runGoal(prompt, () => {});
+    const runCommand = await runtime.commands.dispatch("/goal resume", false, () => {});
+    await runCommand();
   `);
   assert.match(stdout, /Goal paused/);
   const saved = await db.session(id);

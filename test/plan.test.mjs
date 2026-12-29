@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
-import { createPlan, isPlanState } from "../dist/packages/dots-plan/index.js";
+import { createPlan, isPlanState } from "../dist/extensions/dots-plan/index.js";
 import { createSession } from "../dist/packages/harness/index.js";
 
 test("plan approval accepts only a complete current proposal and preserves the reviewed revision", () => {
@@ -89,7 +89,7 @@ test("runtime approval restores only launch tools and clear drops plan state", a
   t.after(() => runtime.close());
   const { agent } = runtime;
   const tools = agent.state.tools;
-  const { prompt } = runtime.planCommand("/plan Fix checkout");
+  const runCommand = await runtime.commands.dispatch("/plan Fix checkout", false, () => {});
   assert.deepEqual(agent.state.tools.map(tool => tool.name).sort(), ["glob", "read", "search"]);
   agent.streamFunction = () => {
     const stream = createAssistantMessageEventStream();
@@ -99,11 +99,11 @@ test("runtime approval restores only launch tools and clear drops plan state", a
     } });
     return stream;
   };
-  await agent.prompt(prompt);
-  assert.match(runtime.planCommand("/plan status").message, /Add checkout tests/);
-  runtime.planCommand("/plan approve");
+  await runCommand();
+  assert.match(await runtime.local("/plan status"), /Add checkout tests/);
+  await runtime.local("/plan approve");
   assert.deepEqual(agent.state.tools, tools);
-  runtime.planCommand("/plan");
+  await runtime.local("/plan");
   runtime.clear();
   assert.equal(runtime.planning(), false);
   assert.deepEqual(agent.state.tools, tools);

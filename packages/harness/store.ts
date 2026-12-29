@@ -1,5 +1,5 @@
-import { isGoalState, type GoalState } from "../dots-goal/index.js";
-import { isPlanState, type PlanState } from "../dots-plan/index.js";
+import { isGoalState, type GoalState } from "../../extensions/dots-goal/index.js";
+import { isPlanState, type PlanState } from "../../extensions/dots-plan/index.js";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, realpath, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";

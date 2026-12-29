@@ -107,7 +107,7 @@ export async function projectTools(root: string, access: Access) {
 
   const tools: AgentTool<any>[] = [
     { name: "read", label: "Read", parameters: obj({ path: str() }),
-      description: "Read a UTF-8 project file up to 64 KiB. Paths resolve from the first directory. Allowed roots: " + JSON.stringify(roots),
+      description: "Read a UTF-8 project file up to 64 KiB. Paths resolve from the first directory. Allowed roots: " + JSON.stringify(roots.length === 1 ? ["."] : roots),
       execute: (_, { path }) => read(path) },
     { name: "glob", label: "Glob", parameters: obj({ pattern: str() }),
       description: "Find up to 100 project files by relative glob, e.g. **/*.ts.",

@@ -68,6 +68,24 @@ Use `dots --project shop memory add "Prefer small patches"` to save a project pr
 
 Saved transcripts, tool output, tasks, and memory live in plaintext under `~/.dots/state`. Resume sends saved history to the currently configured provider. Grant tools again for each launch. `/clear` clears the current conversation, including its saved history. `/compact` replaces it with a model summary. Branch first to keep a copy.
 
+## Bundled extensions
+
+The CLI ships with three enabled extensions. Use `--disable-extension` once per extension to turn it off for one launch.
+
+```sh
+dots --disable-extension dots-goal --disable-extension dots-subagents
+```
+
+| Extension | Terminal commands |
+| --- | --- |
+| `dots-plan` | `/plan` |
+| `dots-goal` | `/goal` |
+| `dots-subagents` | `/coordinator`, `/subagents`, `/task`, `/pause`, `/resume`, `/cancel` |
+
+Saved sessions retain disabled extension state until you clear the conversation. Resume an active plan with `dots-plan` enabled. Both `--bot` and `dots task` require `dots-subagents`.
+
+Each directory under `extensions/` is a pnpm workspace with its own Pi package manifest. Run `pnpm --filter @saurlax/dots-plan test` to test one package. The bundled commands use Pi command registration and require the dots.code host for session state, permissions and worker execution.
+
 ## Plan mode
 
 In the terminal, enter `/plan <objective>` to request a proposal or `/plan` to start read-only planning. The agent keeps trusted file inspection and read-only delegation when available. Shell, writes, programmatic calls, browser, device and external tools are unavailable during planning. Trusted local plugins still run with host privileges.
@@ -98,6 +116,23 @@ Use `/goal clear` to remove the objective while keeping the conversation and any
 | `--device control` | Also invoke controls, enter text, click, scroll, and send navigation keys with local confirmation. Revoke with `/device off` |
 
 Use `--access` separately from `--read`. Browser tools require a local Chrome or Edge installation and disable page scripts, downloads, and redirects. MCP configuration follows `{"mcpServers":{"example":{"command":"example-server","args":["--stdio"]}}}`. Only use trusted servers and plugins. They run independently of project file restrictions.
+
+## Pi packages
+
+Install a trusted [Pi package](https://github.com/earendil-works/pi/blob/v1.11.0/packages/coding-agent/docs/packages.md) from a local directory, extension file, npm or Git. Installing an extension authorizes its code to run with your user privileges in future chats. Review the source first. Local paths stay linked to their original files.
+
+```sh
+dots install ./my-package
+dots list
+dots
+dots remove ./my-package
+```
+
+For registry and Git sources, use `npm:package-name@version` or `git:github.com/owner/repository@ref`. Use the source shown by `dots list` to remove it. Restart the chat to pick up changes.
+
+dots.code uses `~/.dots` as Pi's agent directory. Package registrations live in `~/.dots/settings.json`, with managed packages under `npm/` and `git/`. Third-party packages load only after explicit registration. Project and global Pi extensions stay separate. Existing `--plugin` files still use the dots.code hook interface.
+
+Installed packages can provide tools, hooks, skills, prompt templates and terminal commands. Type `/` to browse commands. Run extension commands locally while idle and outside plan mode. The terminal supports text notifications. Pi-specific interactive widgets, theme switching and extension-private history across restarts are outside this integration. Plan mode limits the model's tools. Installed extension code retains host privileges.
 
 ## Dots and tasks
 

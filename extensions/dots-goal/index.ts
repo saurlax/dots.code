@@ -1,3 +1,4 @@
+import type { ExtensionCommandContext, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import type { Agent } from "@earendil-works/pi-agent-core";
 
 export interface GoalState {
@@ -147,3 +148,36 @@ export function createGoal(saved?: GoalState) {
 
   return { command, run, pause, clear, status, snapshot: () => goal && { ...goal } };
 }
+
+export const commands = [
+  { name: "goal", description: "Run /goal <objective> or use status, pause, edit, resume or clear" },
+] as const;
+
+type Context = Pick<ExtensionCommandContext, "isIdle"> & {
+  ui: Pick<ExtensionCommandContext["ui"], "notify">;
+  dots?: {
+    goal: ReturnType<typeof createGoal>;
+    planning(): boolean;
+    persist(): Promise<void>;
+    submit(prompt: string): void;
+  };
+};
+
+type Command = { description: string; handler(args: string, ctx: Context): Promise<void> };
+
+function register(pi: { registerCommand(name: string, command: Command): void }) {
+  const [{ name, description }] = commands;
+  pi.registerCommand(name, {
+    description,
+    async handler(args, ctx) {
+      const { dots, ui } = ctx;
+      if (!dots) return ui.notify("This extension requires the dots.code host.", "error");
+      const result = dots.goal.command("/goal " + args, !ctx.isIdle(), dots.planning());
+      ui.notify(result.message);
+      if (result.prompt) dots.submit(result.prompt);
+      else await dots.persist();
+    },
+  });
+}
+
+export default register satisfies ExtensionFactory;

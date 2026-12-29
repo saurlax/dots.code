@@ -9,5 +9,5 @@
     "resolveJsonModule": true,
     "noEmitOnError": true
   },
-  "include": ["apps/cli/**/*.ts", "packages/**/*.ts"]
+  "include": ["apps/cli/**/*.ts", "packages/**/*.ts", "extensions/**/*.ts"]
 }

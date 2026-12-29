@@ -1,3 +1,4 @@
+import { originalTools } from "./origin.js";
 import { Agent, type AgentInitialState, type AgentMessage, type StreamFn } from "@earendil-works/pi-agent-core";
 import type { NestedToolCallRecord } from "@earendil-works/pi-ai";
 import { connect, type Connection } from "./providers.js";
@@ -81,7 +82,7 @@ export function createSideSession(agent: Agent): Agent {
     }
     if (!pending.size) history.push(...messages.slice(start, i + 1));
   }
-  const readOnly = tools.filter(tool => readOnlyTools.has(tool));
+  const readOnly = originalTools(agent).filter(tool => readOnlyTools.has(tool));
   if (readOnly.length !== tools.length && history[0]?.role === "system") history.shift();
   const side = createAgent({
     model, tools: readOnly, thinkingLevel, messages: structuredClone(history), systemPrompt: agent.state.systemPrompt,
