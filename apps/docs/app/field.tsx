@@ -93,7 +93,7 @@ function paint(canvas: HTMLCanvasElement, mode: number, animate: boolean, dark: 
     ctx.transform(1, -tilt, .055 + dy * .06, 1, 0, 0);
     const zoom = 1 - .12 * Math.sin(pulse * Math.PI) - .06 * over;
     ctx.scale(zoom, zoom);
-    function box(x: number, y: number, w: number, h: number, depth: number, seed: number) {
+    function box(x: number, y: number, w: number, h: number, depth: number, seed: number): Point {
       const spread = (1 - intro) ** 3;
       x += spread * (seed % 2 ? -210 : 185);
       y += spread * (seed % 3 - 1) * 240;
@@ -114,6 +114,7 @@ function paint(canvas: HTMLCanvasElement, mode: number, animate: boolean, dark: 
       ctx.moveTo(x, y);
       ctx.lineTo(x + a, y + b);
       ctx.stroke();
+      return [x + a, y + b];
     }
 
     if (mode === 0) {
@@ -122,14 +123,15 @@ function paint(canvas: HTMLCanvasElement, mode: number, animate: boolean, dark: 
         box(x * gap - 76, y * gap - 71 + Math.cos(t * 1.6 + i * 2) * 5, 116, 116, 43, i);
       });
     } else if (mode === 1) {
-      box(-220, -164, 405, 287, 34, 0);
+      const front = box(-220, -164, 405, 287, 34, 0);
+      ctx.translate(...front);
       ctx.fillStyle = paper;
-      ctx.fillRect(-177, -98, 376, 225);
-      for (let i = 0; i < 3; i++) ctx.fillRect(-174 + i * 19, -125, 10, 10);
+      ctx.fillRect(14, 45, 376, 225);
+      for (let i = 0; i < 3; i++) ctx.fillRect(17 + i * 19, 18, 10, 10);
       ctx.fillStyle = ink;
-      ctx.fillRect(-106,-98,2,225);
-      for (let i = 0; i < 8; i++) ctx.fillRect(-86, -73 + i * 21, 70 + (i * 33 + t * 25) % 173, 7);
-      ctx.fillRect(-85, 97, 264, 13);
+      ctx.fillRect(85, 45, 2, 225);
+      for (let i = 0; i < 8; i++) ctx.fillRect(105, 70 + i * 21, 70 + (i * 33 + t * 25) % 173, 7);
+      ctx.fillRect(106, 240, 264, 13);
     } else {
       for (let i = -8; i <= 8; i++) {
         const h = 25 + (1 - Math.abs(i) / 9) * (90 + 230 * (.5 + .5 * Math.cos(t * 4 + i * 1.43)));
