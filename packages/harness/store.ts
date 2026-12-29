@@ -1,3 +1,4 @@
+import { isPlanState, type PlanState } from "../dots-plan/index.js";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, realpath, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -13,6 +14,7 @@ export type Session = Entry & {
   cwd?: string;
   model?: string;
   mode?: "text" | "live";
+  plan?: PlanState;
   archived: boolean;
   messages: AgentMessage[];
 };
@@ -174,7 +176,10 @@ export class Store {
     if (!(await lstat(path)).isFile()) throw new Error("Expected a regular " + kind + " file.");
     const data = JSON.parse(await readFile(path, "utf8"));
     if (data?.id !== id || !Number.isFinite(data.updatedAt)) throw new Error("Invalid " + kind + " record.");
-    if (kind === "session") data.messages = data.messages.filter((m: AgentMessage) => m.role !== "system");
+    if (kind === "session") {
+      if (data.plan !== undefined && !isPlanState(data.plan)) throw new Error("Invalid session plan.");
+      data.messages = data.messages.filter((m: AgentMessage) => m.role !== "system");
+    }
     return data;
   }
 
@@ -265,7 +270,7 @@ export class Store {
       return message;
     });
     return this.save("session", { id, updatedAt, name: required(name), projectId, cwd, mode, model,
-      archived, messages: transcript });
+      plan: input.plan, archived, messages: transcript });
   }
 
   createSession(input: SessionInput) {
@@ -290,7 +295,7 @@ export class Store {
         throw new Error("Branch at a complete message boundary.");
       }
       return this.saveSession(randomUUID(), { ...source, name: name ?? source.name + " (branch)",
-        archived: false, messages: source.messages.slice(0, end) });
+        plan: undefined, archived: false, messages: source.messages.slice(0, end) });
     });
   }
 

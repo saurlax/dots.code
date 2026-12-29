@@ -68,6 +68,12 @@ Use `dots --project shop memory add "Prefer small patches"` to save a project pr
 
 Saved transcripts, tool output, tasks, and memory live in plaintext under `~/.dots/state`. Resume sends saved history to the currently configured provider. Grant tools again for each launch. `/clear` clears the current conversation, including its saved history. `/compact` replaces it with a model summary. Branch first to keep a copy.
 
+## Plan mode
+
+In the terminal, enter `/plan <objective>` to request a proposal or `/plan` to start read-only planning. The agent keeps trusted file inspection and read-only delegation when available. Shell, writes, programmatic calls, browser, device and external tools are unavailable during planning. Trusted local plugins still run with host privileges.
+
+Use `/plan status` to review the current revision. Send feedback to request changes. A complete draft uses `<plan>...</plan>`. Use `/plan approve` to accept it, then send instructions to proceed under the original grants. Use `/plan off` to discard the plan. Saved sessions retain their plan. Clearing or branching starts without a plan.
+
 ## Agent tools
 
 | Option | Grant |

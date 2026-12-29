@@ -18,6 +18,7 @@ const commands = [
   { name: "btw", description: "Ask a separate question with /btw <question>" },
   { name: "context", description: "Show the latest main request and context limit" },
   { name: "usage", description: "Show reported token usage including side questions" },
+  { name: "plan", description: "Draft a read-only plan: /plan [objective], status, approve or off" },
   { name: "project", description: "List attached directories and access" },
   { name: "memory", description: "Show memories for this scope" },
   { name: "compact", description: "Replace conversation context with a summary" },
@@ -134,6 +135,7 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
     if (content) note(strong(message.role === "user" ? "You" : "dots.code") + "  " + clean(content));
   }
 
+  if (runtime?.planning()) notify("Plan mode on (read-only). Use /plan status to review.");
   const loader = new Loader(ui, mint, muted, "Thinking");
   const tools = new Map<string, Text>();
   let answer: Markdown | undefined;
@@ -216,6 +218,17 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
     const steer = /^\/steer(?:\s|$)/.test(text);
     if (text === "/exit") return exit();
     if (compacting && text !== "/device off" && text !== "/remote-control off") return notify("Compacting. Send again when ready.");
+    let prompt: string | undefined;
+    if (runtime && /^\/plan(?:\s|$)/.test(text)) {
+      if (busy) return notify("Wait for the current response before changing plans.");
+      const result = runtime.planCommand(text);
+      notify(result.message);
+      if (!result.prompt) {
+        await runtime.persist();
+        return;
+      }
+      prompt = result.prompt;
+    }
     if (text === "/remote-control off") {
       connection++;
       remote?.close();
@@ -274,7 +287,8 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
       note(muted("Cancel running requests before clearing."));
     } else if (text === "/clear") {
       history.clear();
-      agent.reset();
+      if (runtime) runtime.clear();
+      else agent.reset();
       remote?.refresh();
       if (runtime) await runtime.persist();
       for (const key of Object.keys(totals) as (keyof typeof totals)[]) totals[key] = 0;
@@ -306,7 +320,7 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
       loader.start();
       ui.requestRender();
       try {
-        await agent.prompt(text);
+        await agent.prompt(prompt ?? text);
         if (cancelled) note(muted("Cancelled"));
         else if (agent.state.errorMessage) {
           note(warning(requestError(agent.state.errorMessage)));
