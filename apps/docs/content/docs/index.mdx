@@ -1,0 +1,50 @@
+---
+title: Quickstart
+description: Install dots.code and ask a question about one file.
+---
+
+## Install
+
+Use Node.js 24 or later and a [Dots API key](https://dots.ai/platform/docs).
+
+```sh
+npm install -g @saurlax/dots.code
+dots login
+```
+
+Enter the key at the prompt. The CLI stores it in plaintext in `~/.dots/auth.json`, scoped to the API base URL.
+If you already set `DOTS_API_KEY` in `~/.env`, skip login.
+
+## Ask about a file
+
+From a directory containing a README, run the following command.
+
+```sh
+dots --read README.md -p "How do I run this project?"
+```
+
+The provider receives a snapshot of the selected file. Repeat `--read` to share more UTF-8 text files, each up to 64 KiB.
+
+## Start a conversation
+
+Run `dots` for an interactive session. Type `/` to browse commands and `/exit` to quit.
+Use `dots -p hello` for a single-word prompt.
+
+## Run the development version
+
+The guides cover the `main` branch. For Projects, live tools, task controls and the Web UI, build from source with Node.js 24+ and pnpm 11.25.0.
+
+```sh
+git clone https://github.com/saurlax/dots.code.git
+cd dots.code
+pnpm install --frozen-lockfile
+pnpm build
+pnpm start web
+```
+
+From the repository root, substitute `pnpm start` for `dots` in the guides.
+
+## Switch models
+
+Run `dots config` to choose Dots, OpenRouter or a custom OpenAI-compatible endpoint.
+Use `dots models openrouter` to look up model IDs. Run `dots login` if the new provider requires a key.

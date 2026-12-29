@@ -12,6 +12,8 @@
 
 dots.code is a community-built terminal coding assistant for Dots models. Ask a quick question or start a conversation about files you choose to share. The project is independent of rednote and Dots Studio.
 
+[Documentation](https://saurlax.github.io/dots.code/docs/) · [Releases](https://github.com/saurlax/dots.code/releases)
+
 ## Getting started
 
 Install with Node.js 24+ and have your [Dots API key](https://dots.ai/platform/docs) ready.
@@ -110,3 +112,7 @@ The default listener uses loopback. To pair a phone on your private network, set
 Run `dots config` to choose Dots, OpenRouter or a custom OpenAI-compatible endpoint. Use `dots models openrouter` to find model IDs. If the new provider requires a key, run `dots login` after switching.
 
 Settings live in `~/.dots/config.json`. Keys saved through `login` are stored in plaintext in `~/.dots/auth.json`, one per API base URL.
+
+## Documentation site
+
+Edit the MDX guides in `apps/docs/content/docs`. Run `pnpm dev:docs` for a local preview or `pnpm build:docs` to export the site to `apps/docs/out`. GitHub Actions checks documentation pull requests and publishes changes from `main` to [GitHub Pages](https://saurlax.github.io/dots.code/).
