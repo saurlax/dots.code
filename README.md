@@ -74,6 +74,14 @@ In the terminal, enter `/plan <objective>` to request a proposal or `/plan` to s
 
 Use `/plan status` to review the current revision. Send feedback to request changes. A complete draft uses `<plan>...</plan>`. Use `/plan approve` to accept it, then send instructions to proceed under the original grants. Use `/plan off` to discard the plan. Saved sessions retain their plan. Clearing or branching starts without a plan.
 
+## Goals
+
+In the terminal, use `/goal Fix checkout and verify the failing test` to continue working for up to three rounds. Set a total limit with `/goal --rounds 5 <objective>` (1–20). Each round can include multiple model requests and tool calls under your current grants. Approve or leave plan mode before starting or resuming a goal.
+
+Use `/goal` or `/goal status` to inspect progress and the model's reported evidence or blocker. Repeated answers, interrupted responses and new queued or steering input pause automatic continuation. Use `/goal pause` to finish the current request without starting another round, or Esc to interrupt it. Use `/goal edit <objective>` while idle, then `/goal resume` to continue. Editing preserves the rounds already used. Raise the total limit with `/goal resume --rounds 8`.
+
+Use `/goal clear` to remove the objective while keeping the conversation and any changes. Saved sessions restore unfinished active goals paused. Clearing the conversation or branching starts without a goal.
+
 ## Agent tools
 
 | Option | Grant |

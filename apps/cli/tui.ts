@@ -18,6 +18,7 @@ const commands = [
   { name: "btw", description: "Ask a separate question with /btw <question>" },
   { name: "context", description: "Show the latest main request and context limit" },
   { name: "usage", description: "Show reported token usage including side questions" },
+  { name: "goal", description: "Run /goal <objective> or use status, pause, edit, resume or clear" },
   { name: "plan", description: "Draft a read-only plan: /plan [objective], status, approve or off" },
   { name: "project", description: "List attached directories and access" },
   { name: "memory", description: "Show memories for this scope" },
@@ -137,6 +138,8 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
     if (content) note(strong(message.role === "user" ? "You" : "dots.code") + "  " + clean(content));
   }
 
+  const restoredGoal = runtime?.goalStatus();
+  if (restoredGoal) notify(restoredGoal);
   if (runtime?.coordinating()) notify("Coordinator mode on (read-only workers). Use /subagents to view progress.");
   if (runtime?.planning()) notify("Plan mode on (read-only). Use /plan status to review.");
   const loader = new Loader(ui, mint, muted, "Thinking");
@@ -221,6 +224,16 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
     const steer = /^\/steer(?:\s|$)/.test(text);
     if (text === "/exit") return exit();
     if (compacting && text !== "/device off" && text !== "/remote-control off") return notify("Compacting. Send again when ready.");
+    let goalPrompt: string | undefined;
+    if (runtime && /^\/goal(?:\s|$)/.test(text)) {
+      const result = runtime.goalCommand(text, busy);
+      notify(result.message);
+      if (!result.prompt) {
+        if (!runtime.canQueue()) await runtime.persist();
+        return;
+      }
+      goalPrompt = result.prompt;
+    }
     let prompt: string | undefined;
     if (runtime && /^\/plan(?:\s|$)/.test(text)) {
       if (busy) return notify("Wait for the current response before changing plans.");
@@ -323,7 +336,8 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
       loader.start();
       ui.requestRender();
       try {
-        await agent.prompt(prompt ?? text);
+        if (runtime && goalPrompt) await runtime.runGoal(goalPrompt, notify);
+        else await agent.prompt(prompt ?? text);
         if (cancelled) note(muted("Cancelled"));
         else if (agent.state.errorMessage) {
           note(warning(requestError(agent.state.errorMessage)));
@@ -348,7 +362,10 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
     cancelled = true;
     pending = 0;
     agent.clearAllQueues();
-    if (busy) agent.abort();
+    if (busy) {
+      runtime?.pauseGoal("Cancelled. Use /goal resume to continue.");
+      agent.abort();
+    }
     side?.abort();
     runtime?.cancelSummary();
   }

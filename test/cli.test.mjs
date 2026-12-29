@@ -14,6 +14,7 @@ import { createModels } from "@earendil-works/pi-ai";
 import { connect, selection, router } from "../dist/packages/harness/providers.js";
 import { dots, dotsProvider } from "../dist/packages/provider-dots/index.js";
 import { banner } from "../dist/apps/cli/banner.js";
+import { openRuntime } from "../dist/apps/cli/runtime.js";
 import { runTui } from "../dist/apps/cli/tui.js";
 
 const cli = process.versions.bun
@@ -64,9 +65,10 @@ async function mock(t, reply) {
   return { requests, config };
 }
 
-async function openTui(t, reply) {
+async function openTui(t, reply, withRuntime = false) {
   const { requests, config } = await mock(t, reply);
-  const agent = await createSession(".", ["package.json"], config);
+  const runtime = withRuntime ? await openRuntime({ read: ["package.json"] }, config) : undefined;
+  const agent = runtime?.agent ?? await createSession(".", ["package.json"], config);
   let output = "";
   const terminal = {
     columns: 80, rows: 24, kittyProtocolActive: false,
@@ -75,7 +77,7 @@ async function openTui(t, reply) {
     hideCursor() {}, showCursor() {},
     write(data) { output += stripVTControlCharacters(data); },
   };
-  const session = runTui(agent, terminal);
+  const session = runTui(agent, terminal, runtime);
   t.after(async () => {
     if (!terminal.stopped) terminal.input("\x03");
     await session;
@@ -92,6 +94,44 @@ async function openTui(t, reply) {
   await displayed(config.model);
   return { agent, requests, terminal, session, type, displayed };
 }
+
+test("TUI blocks goals during planning and interrupts an active goal with Esc", { timeout: 10000 }, async t => {
+  const started = Promise.withResolvers();
+  const { type, displayed, requests } = await openTui(t, () => started.resolve(), true);
+  type("/plan\r/goal Verify checkout\r");
+  await displayed("Approve the plan");
+  assert.equal(requests.length, 0);
+  type("/plan off\r/goal Verify checkout\r");
+  await started.promise;
+  type("\x1b");
+  await displayed("Cancelled");
+  type("/goal status\r");
+  await displayed("Goal paused");
+  assert.equal(requests.length, 1);
+});
+
+test("TUI goal controls stay local while workers are busy and after a round limit", { timeout: 10000 }, async t => {
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const { type, displayed, requests } = await openTui(t, async n => {
+    if (n === 1) {
+      started.resolve();
+      await release.promise;
+    }
+    return false;
+  }, true);
+  type("/goal Check tests\r");
+  await started.promise;
+  type("/goal pause\r");
+  await displayed("Goal paused");
+  type("/goal clear\r");
+  await displayed("Goal cleared");
+  release.resolve();
+  await displayed("hello world");
+  type("/goal --rounds 1 Inspect files\r");
+  await displayed("Round limit reached");
+  assert.equal(requests.length, 2);
+});
 
 test("TUI pairs and revokes a browser without interrupting local chat", { timeout: 10000 }, async t => {
   const { type, displayed, requests } = await openTui(t, () => false);
