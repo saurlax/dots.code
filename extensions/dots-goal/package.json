@@ -1,0 +1,23 @@
+{
+  "name": "@saurlax/dots-goal",
+  "version": "0.0.0-dev",
+  "type": "module",
+  "files": [
+    "index.ts"
+  ],
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "test": "cd ../.. && pnpm build && node --test test/goal.test.mjs"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-agent-core": "1.11.0",
+    "@earendil-works/pi-coding-agent": "1.11.0"
+  }
+}

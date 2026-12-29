@@ -118,9 +118,9 @@ test("the dots runtime loads explicit Pi tools and commands while preserving pla
     assert.ok(active().includes("sample_tool"));
     assert.ok(!active().includes("bash"));
     assert.deepEqual(createSideSession(runtime.agent).state.tools.map(tool => tool.name).sort(), ["glob", "read", "search"]);
-    runtime.planCommand("/plan");
+    await runtime.local("/plan");
     assert.deepEqual(active().sort(), ["glob","read","search"]);
-    runtime.planCommand("/plan off");
+    await runtime.local("/plan off");
     assert.ok(active().includes("sample_tool"));
     let turn = 0;
     runtime.agent.streamFunction = (model, context) => {
@@ -147,4 +147,67 @@ test("the dots runtime loads explicit Pi tools and commands while preserving pla
     await runtime.close();
   `);
   assert.match(stdout, /hello world/);
+});
+
+test("Pi discovers the commands in each bundled extension manifest", { timeout: 30000 }, async t => {
+  const { invoke } = await profile(t);
+  const root = join(process.cwd(), "extensions");
+  await invoke(`
+    import assert from "node:assert/strict";
+    import { join } from "node:path";
+    const expected = {
+      "dots-plan": ["plan"],
+      "dots-goal": ["goal"],
+      "dots-subagents": ["cancel", "coordinator", "pause", "resume", "subagents", "task"],
+    };
+    for (const name of Object.keys(expected)) await command("install", join(${JSON.stringify(root)}, name));
+    const loader = new DefaultResourceLoader({
+      cwd: process.cwd(), agentDir: packageDir(), settingsManager: SettingsManager.inMemory({}, { projectTrusted: false }),
+      noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true,
+      ...await installedResources(),
+    });
+    await loader.reload();
+    const { extensions, errors } = loader.getExtensions();
+    assert.deepEqual(errors, []);
+    assert.equal(extensions.length, 3);
+    for (const [name, commands] of Object.entries(expected)) {
+      const entry = extensions.find(e => e.commands.has(commands[0]));
+      assert.deepEqual([...entry.commands.keys()].sort(), commands, name);
+    }
+  `);
+});
+
+test("launch overrides preserve dormant state and enforce saved plan restrictions", { timeout: 30000 }, async t => {
+  const { invoke } = await profile(t);
+  await invoke(`
+    import assert from "node:assert/strict";
+    import { openRuntime } from "./dist/apps/cli/runtime.js";
+    import { store } from "./dist/apps/cli/projects.js";
+    const config = { model: "local", baseUrl: "http://localhost" };
+    const goal = { objective: "Verify", revision: 1, status: "paused", rounds: 1, limit: 3, detail: "paused" };
+    const { id } = await store.createSession({ name: "test", coordinator: true, goal });
+    const options = { resume: id, disableExtension: ["dots-subagents", "dots-goal"] };
+    await assert.rejects(openRuntime({ ...options, bot: true }, config), /requires dots-subagents/);
+    const runtime = await openRuntime(options, config);
+    assert.deepEqual(runtime.commands.list().map(c => c.name), ["plan"]);
+    assert.equal(runtime.commands.disabled("/goal resume"), "dots-goal");
+    assert.equal(runtime.goalStatus(), undefined);
+    assert.equal(runtime.coordinating(), false);
+    assert.ok(!runtime.agent.state.tools.some(t => t.name === "delegate"));
+    await runtime.local("/plan");
+    await runtime.close();
+    const saved = await store.session(id);
+    assert.deepEqual(saved.goal, goal);
+    assert.equal(saved.coordinator, true);
+    await assert.rejects(openRuntime({ resume: id, access: "write", disableExtension: ["dots-plan"] }, config), /active plan/);
+    const restored = await openRuntime({ resume: id }, config);
+    assert.equal(restored.planning(), true);
+    assert.equal(restored.coordinating(), true);
+    assert.match(restored.goalStatus(), /Verify/);
+    await restored.close();
+    const fresh = await openRuntime({ disableExtension: ["dots-plan"] }, config);
+    assert.equal(fresh.commands.has("/plan"), false);
+    assert.equal(fresh.commands.has("/goal"), true);
+    await fresh.close();
+  `);
 });

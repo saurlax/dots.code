@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
-import { createSubagents } from "../dist/packages/dots-subagents/index.js";
+import { createSubagents } from "../dist/packages/harness/workers.js";
 import { createSession } from "../dist/packages/harness/index.js";
 import { Store } from "../dist/packages/harness/store.js";
 
@@ -116,7 +116,7 @@ test("runtime toggles coordination without widening the plan or changing convers
   agent.streamFunction = () => response("previous answer");
   await agent.prompt("previous question");
   const history = agent.state.messages.slice(1);
-  runtime.planCommand("/plan");
+  await runtime.local("/plan");
   await runtime.local("/coordinator");
   assert.equal(runtime.coordinating(), true);
   assert.match(agent.state.systemPrompt, /Coordinator mode/);
@@ -147,7 +147,7 @@ test("a plugin named delegate cannot claim built-in coordinator privileges", asy
   runtime.agent.streamFunction = () => response("", { name: "delegate", arguments: {} });
   await runtime.agent.prompt("inspect");
   assert.deepEqual(approvals, ["delegate"]);
-  runtime.planCommand("/plan");
+  await runtime.local("/plan");
   assert.equal(runtime.agent.state.tools.length, 0);
 });
 

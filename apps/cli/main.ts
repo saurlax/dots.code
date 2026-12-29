@@ -2,8 +2,9 @@
 import http from "node:http";
 import { createInterface } from "node:readline/promises";
 import { stripVTControlCharacters } from "node:util";
-import { Command, Option } from "commander";
+import { Command, InvalidArgumentError, Option } from "commander";
 import pkg from "../../package.json" with { type: "json" };
+import { bundledNames } from "./extensions.js";
 import { registerPackages } from "./packages.js";
 import { registerProjects } from "./projects.js";
 import { registerBackground } from "./background.js";
@@ -26,6 +27,11 @@ const program = new Command()
   .option("--ptc", "enable sandboxed programmatic tool calling")
   .option("--rc-approve", "require paired browser approval for each write or external action")
   .option("--memory", "include saved memories for this scope")
+  .option("--disable-extension <name>", "disable for this launch (repeatable): " + bundledNames.join(", "),
+    (name: string, names: string[] = []) => {
+      if (!bundledNames.includes(name)) throw new InvalidArgumentError("Expected " + bundledNames.join(", "));
+      return [...names, name];
+    })
   .option("--bot", "enable Dots and read-only delegation")
   .option("--mcp <file>", "launch trusted stdio servers from a JSON configuration")
   .option("--plugin <file>", "load trusted local JavaScript tools and hooks with host privileges")
@@ -72,8 +78,8 @@ program.command("task <goal>").description("Run and record a read-only research 
   .action(async goal => {
     const config = await loadConfig("print");
     if (!config) return;
-    const { project, worktree, access, resume } = program.opts();
-    const runtime = await openRuntime({ project, worktree, access: access && "read", resume }, config);
+    const { project, worktree, access, resume, disableExtension } = program.opts();
+    const runtime = await openRuntime({ project, worktree, disableExtension, access: access && "read", resume }, config);
     const controller = new AbortController();
     const cancel = () => controller.abort();
     process.once("SIGINT", cancel);

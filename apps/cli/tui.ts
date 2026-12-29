@@ -18,18 +18,10 @@ const builtins = [
   { name: "btw", description: "Ask a separate question with /btw <question>" },
   { name: "context", description: "Show the latest main request and context limit" },
   { name: "usage", description: "Show reported token usage including side questions" },
-  { name: "goal", description: "Run /goal <objective> or use status, pause, edit, resume or clear" },
-  { name: "plan", description: "Draft a read-only plan: /plan [objective], status, approve or off" },
   { name: "project", description: "List attached directories and access" },
   { name: "memory", description: "Show memories for this scope" },
   { name: "compact", description: "Replace conversation context with a summary" },
-  { name: "coordinator", description: "Toggle read-only delegation with /coordinator [on|off|status]" },
-  { name: "subagents", description: "List session workers or start read-only research with /subagents <question>" },
   { name: "tasks", description: "Show recorded research tasks" },
-  { name: "task", description: "Start read-only research with /task <question>" },
-  { name: "cancel", description: "Stop a local task with /cancel <id>" },
-  { name: "pause", description: "Pause a local task with /pause <id>" },
-  { name: "resume", description: "Continue a paused task with /resume <id>" },
   { name: "device", description: "Show device permission" },
   { name: "remote-control", description: "Pair a browser or use /remote-control off to revoke access" },
   { name: "clear", description: "Start a new conversation with the same files" },
@@ -67,8 +59,9 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
     selectList: { selectedPrefix: mint, selectedText: strong, description: muted, scrollInfo: muted, noMatch: muted },
   }, { paddingX: 1 });
   // Limit completion to commands. File access stays explicit through --read.
-  const extensions = (runtime?.extensionCommands ?? []).filter(c => !builtins.some(b => b.name === c.name));
-  const commands = [...builtins, ...extensions];
+  const localCommands = [...builtins, ...(runtime?.commands.list() ?? [])];
+  const extensions = (runtime?.extensionCommands ?? []).filter(c => !localCommands.some(b => b.name === c.name));
+  const commands = [...localCommands, ...extensions];
   const completion = new CombinedAutocompleteProvider(commands, process.cwd());
   editor.setAutocompleteProvider({
     triggerCharacters: ["/"],
@@ -227,29 +220,15 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
     if (text === "/exit") return exit();
     if (compacting && text !== "/device off" && text !== "/remote-control off") return notify("Compacting. Send again when ready.");
     const extensionCommand = text.startsWith("/") && extensions.some(c => c.name === text.split(" ", 1)[0].slice(1));
+    const disabled = runtime?.commands.disabled(text);
+    if (disabled && !extensionCommand) return notify(disabled + " is disabled for this launch.");
     if (extensionCommand && (busy || runtime?.planning())) {
       return notify("Extension commands require an idle session outside plan mode.");
     }
-    let goalPrompt: string | undefined;
-    if (runtime && /^\/goal(?:\s|$)/.test(text)) {
-      const result = runtime.goalCommand(text, busy);
-      notify(result.message);
-      if (!result.prompt) {
-        if (!runtime.canQueue()) await runtime.persist();
-        return;
-      }
-      goalPrompt = result.prompt;
-    }
-    let prompt: string | undefined;
-    if (runtime && /^\/plan(?:\s|$)/.test(text)) {
-      if (busy) return notify("Wait for the current response before changing plans.");
-      const result = runtime.planCommand(text);
-      notify(result.message);
-      if (!result.prompt) {
-        await runtime.persist();
-        return;
-      }
-      prompt = result.prompt;
+    let runCommand: (() => Promise<void>) | undefined;
+    if (runtime?.commands.has(text)) {
+      runCommand = await runtime.commands.dispatch(text, busy, notify);
+      if (!runCommand) return;
     }
     if (text === "/remote-control off") {
       connection++;
@@ -276,7 +255,7 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
       runtime?.connectApprover(server.requestApproval);
       return notify("Private pairing link (expires in 2 minutes)\n" + remote.url);
     }
-    if (runtime && /^\/(project|device|memory|tasks|task|coordinator|subagents|pause|resume|cancel|compact)(?: |$)/.test(text)) {
+    if (runtime && /^\/(project|device|memory|tasks|compact)(?: |$)/.test(text)) {
       if (text === "/compact") {
         compacting = true;
         notify("Compacting · Esc cancel");
@@ -342,11 +321,11 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
       loader.start();
       ui.requestRender();
       try {
-        if (runtime && goalPrompt) await runtime.runGoal(goalPrompt, notify);
+        if (runCommand) await runCommand();
         else if (runtime) {
           if (extensionCommand) pending = 0;
-          await runtime.prompt(prompt ?? text, !fromRemote && !prompt, notify);
-        } else await agent.prompt(prompt ?? text);
+          await runtime.prompt(text, !fromRemote, notify);
+        } else await agent.prompt(text);
         if (cancelled) note(muted("Cancelled"));
         else if (agent.state.errorMessage) {
           note(warning(requestError(agent.state.errorMessage)));
