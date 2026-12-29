@@ -2,7 +2,7 @@ import type { Agent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-co
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { AgentSession, convertToLlm, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { connect, type Connection } from "../../packages/harness/providers.js";
-import { bindTool } from "../../packages/harness/origin.js";
+import { bindTools } from "../../packages/harness/origin.js";
 import { installedResources, packageDir } from "./packages.js";
 
 export async function openCodingSession(
@@ -15,6 +15,9 @@ export async function openCodingSession(
     compaction: { enabled: false }, retry: { enabled: false },
   }, { projectTrusted: false });
   let instructions = agent.state.systemPrompt;
+  let suspended: Set<string> | undefined;
+  const base = new Map(tools.map(tool => [tool.name, tool]));
+  let enabled = new Set(agent.state.tools.map(tool => tool.name));
   class SessionResources extends DefaultResourceLoader {
     override getSystemPrompt() { return instructions; }
   }
@@ -26,6 +29,12 @@ export async function openCodingSession(
       pi.on("before_agent_start", event => {
         // The host grants file tools explicitly. Keep local absolute paths out of the default prompt.
         event.systemPromptOptions.cwd = ".";
+        // Installed hooks run first and may add tools while preparing a plan.
+        if (suspended) {
+          for (const name of pi.getActiveTools()) if (!base.has(name)) suspended.add(name);
+          pi.setActiveTools([...enabled]);
+          event.systemPromptOptions.selectedTools = [...enabled];
+        }
       });
       pi.on("tool_call", event => {
         if (event.parentToolCallId && (restricted || planning())) {
@@ -53,7 +62,6 @@ export async function openCodingSession(
   });
   const hostBefore = agent.beforeToolCall;
   const hostAfter = agent.afterToolCall;
-  const base = new Map(tools.map(tool => [tool.name, tool]));
   let instance: AgentSession | undefined;
   try {
     models.registerNativeProvider(provider);
@@ -68,7 +76,6 @@ export async function openCodingSession(
     const runner = session.extensionRunner;
     const before = agent.beforeToolCall;
     const after = agent.afterToolCall;
-    let enabled = new Set(session.getActiveToolNames().filter(name => base.has(name)));
     function checkNames() {
       if (runner.getAllRegisteredTools().some(({ definition }) => base.has(definition.name))) {
         throw new Error("An installed extension conflicts with a dots.code tool.");
@@ -97,29 +104,55 @@ export async function openCodingSession(
       mode: "print", onError: error => notify("Extension failed during " + error.event),
     });
     checkNames();
-    const extensionTools = session.getActiveToolNames().filter(name => !base.has(name));
+    bindTools(agent, () => {
+      checkNames();
+      return agent.state.tools.map(tool => base.get(tool.name) ?? tool);
+    });
     function configure(prompt: string, selected: AgentTool[]) {
       instructions = prompt;
       enabled = new Set(selected.map(tool => tool.name));
-      session.setActiveToolsByName([...enabled, ...(planning() ? [] : extensionTools)]);
-      for (const tool of agent.state.tools) {
-        const original = base.get(tool.name);
-        if (original) bindTool(tool, original);
-      }
+      const extensionTools = suspended ?? new Set<string>();
+      for (const name of session.getActiveToolNames()) if (!base.has(name)) extensionTools.add(name);
+      suspended = planning() ? extensionTools : undefined;
+      session.setActiveToolsByName([...enabled, ...(suspended ? [] : extensionTools)]);
+    }
+
+    // An abort can arrive while Pi is still resolving input hooks or credentials,
+    // before an agent run and its AbortSignal exist.
+    let pending: Promise<void> | undefined;
+    let cancelled = false;
+    const prepare = agent.prepareRequest;
+    agent.prepareRequest = (request, signal) => {
+      if (cancelled) agent.abort();
+      signal?.throwIfAborted();
+      return prepare?.(request, signal);
+    };
+    function abort() {
+      if (pending) cancelled = true;
+      return session.abort();
     }
     return {
       configure,
       commands: runner.getRegisteredCommands().map(c => ({ name: c.invocationName, description: c.description ?? "Pi extension" })),
       async prompt(text: string, expand: boolean, display?: (message: string) => void) {
         if (display) notify = display;
-        await session.prompt(text, { expandPromptTemplates: expand });
+        if (pending) throw new Error("A prompt is already in progress.");
+        cancelled = false;
+        pending = session.prompt(text, { expandPromptTemplates: expand });
+        try {
+          await pending;
+        } finally {
+          pending = undefined;
+          cancelled = false;
+        }
       },
       reset(messages: AgentMessage[]) {
         manager.newSession();
         restore(messages);
       },
-      abort: () => session.abort(),
+      abort,
       async close() {
+        if (pending) await Promise.allSettled([abort(), pending]);
         await session.waitForIdle();
         try {
           await runner.emit({ type: "session_shutdown", reason: "quit" });

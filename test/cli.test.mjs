@@ -95,6 +95,14 @@ async function openTui(t, reply, withRuntime = false) {
   return { agent, requests, terminal, session, type, displayed };
 }
 
+test("a plan submission reserves the turn before same-tick clear or follow-up input", { timeout: 10000 }, async t => {
+  const { type, displayed, requests } = await openTui(t, () => false, true);
+  type("/plan Inspect only\r/clear\r");
+  await displayed("hello world");
+  assert.equal(requests.length, 1);
+  assert.match(JSON.stringify(requests[0].body.messages), /Plan mode is read-only/);
+});
+
 test("TUI blocks goals during planning and interrupts an active goal with Esc", { timeout: 10000 }, async t => {
   const started = Promise.withResolvers();
   const { type, displayed, requests } = await openTui(t, () => started.resolve(), true);
@@ -358,6 +366,23 @@ async function profile(t) {
 test("dots web starts a standalone UI and exits on browser disconnect", { timeout: 15000 }, async t => {
   const { home, invoke } = await profile(t);
   await invoke("config", "--model", "local", "--base-url", "http://localhost:1234");
+  const received = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const gate = createServer(async (_, response) => {
+    received.resolve();
+    await release.promise;
+    response.end();
+  });
+  await new Promise(resolve => gate.listen(0, "127.0.0.1", resolve));
+  t.after(() => { release.resolve(); gate.closeAllConnections(); gate.close(); });
+  const extension = join(home, "delay.mjs");
+  await writeFile(extension, `export default pi => {
+    pi.on("input", async () => {
+      await fetch("http://127.0.0.1:${gate.address().port}");
+      return { action: "handled" };
+    });
+  };`);
+  await writeFile(join(home, ".dots/settings.json"), JSON.stringify({ packages: [extension] }));
   const child = spawn(process.execPath, [...cli, "web"], {
     // Bun's source entry runs the web asset builder with Node from the toolchain PATH.
     env: { HOME: home, USERPROFILE: home, PATH: process.env.PATH }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
@@ -370,12 +395,17 @@ test("dots web starts a standalone UI and exits on browser disconnect", { timeou
   const { origin, hash } = new URL(first.value);
   const page = await fetch(origin);
   assert.match(await page.text(), /id="live"/);
-  const post = (route, key) => fetch(origin + route, {
-    method: "POST", headers: { Origin: origin, Authorization: "Bearer " + key },
+  const post = (route, key, body) => fetch(origin + route, {
+    method: "POST", body, headers: { Origin: origin, Authorization: "Bearer " + key },
   });
   const paired = await post("/pair", hash.slice(1));
   assert.equal(paired.status, 200);
-  assert.equal((await post("/revoke", await paired.text())).status, 204);
+  const key = await paired.text();
+  assert.equal((await post("/send", key, "first")).status, 202);
+  await received.promise;
+  assert.equal((await post("/send", key, "second")).status, 409);
+  release.resolve();
+  assert.equal((await post("/revoke", key)).status, 204);
   assert.equal((await exited)[0], 0);
 });
 

@@ -1,4 +1,4 @@
-import { originalTool } from "./origin.js";
+import { originalTools } from "./origin.js";
 import { once } from "node:events";
 import { Worker } from "node:worker_threads";
 import { type Agent, type AgentTool, runToolCall } from "@earendil-works/pi-agent-core";
@@ -48,7 +48,8 @@ export function programTool(allowed: AgentTool<any>[], session: () => Agent): Ag
             };
             calls.push(call);
             update?.({ content: [{ type: "text", text: name }], details: { calls } });
-            const active = agent.state.tools.filter(tool => tools.get(tool.name) === originalTool(tool));
+            const originals = originalTools(agent);
+            const active = agent.state.tools.filter((tool, i) => tools.get(tool.name) === originals[i]);
             const outcome = await runToolCall({ type: "toolCall", id: call.id, name, arguments: args }, {
               assistantMessage, tools: active, context: { messages: agent.state.messages, tools: active }, signal,
               beforeToolCall: agent.beforeToolCall, afterToolCall: agent.afterToolCall,

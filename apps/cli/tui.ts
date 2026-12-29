@@ -227,8 +227,9 @@ export async function runTui(agent: Agent, terminal: Terminal = new ProcessTermi
     }
     let runCommand: (() => Promise<void>) | undefined;
     if (runtime?.commands.has(text)) {
-      runCommand = await runtime.commands.dispatch(text, busy, notify);
-      if (!runCommand) return;
+      const action = runtime.commands.dispatch(text, busy, notify);
+      if (typeof action !== "function") return action;
+      runCommand = action;
     }
     if (text === "/remote-control off") {
       connection++;

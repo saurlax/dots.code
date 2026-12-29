@@ -12,6 +12,7 @@ import { createSubagents } from "../../packages/harness/workers.js";
 import { createCommands, createModes } from "./extensions.js";
 
 export interface Options {
+  readOnlyTask?: boolean;
   project?: string;
   resume?: string;
   save?: string;
@@ -146,18 +147,22 @@ export async function openRuntime(options: Options, config: Connection) {
     throw new Error("Duplicate tool name.");
   }
   let coding: Awaited<ReturnType<typeof import("./coding.js").openCodingSession>>;
-  function configure() {
+  function configure(reset = false) {
     const enabled = coordinator && jobs ? [...tools, jobs.delegate] : tools;
-    agent.state.tools = enabled.filter(tool => !plan || plan.allows(tool, trusted));
+    const selected = enabled.filter(tool => !plan || plan.allows(tool, trusted));
     const prompt = [instructions, options.bot && "You are Dots, a personal assistant.", coordinator && jobs?.coordinator,
       plan?.instructions()].filter(Boolean).join("\n");
-    coding?.configure(prompt, agent.state.tools);
+    if (coding) {
+      coding.configure(prompt, selected);
+      // Pi computes tool deltas against the same transcript it projects to the provider.
+      if (!reset) return;
+    } else agent.state.tools = selected;
     const system = createInitialSystemMessage(prompt, agent.state.tools.map(toToolDeclaration))!;
     agent.state.messages = [system, ...agent.state.messages.filter(m => m.role !== "system")];
   }
   agent.state.messages = saved?.messages ?? [];
   configure();
-  if (existsSync(join(packageDir(), "settings.json"))) {
+  if (!options.readOnlyTask && existsSync(join(packageDir(), "settings.json"))) {
     try {
       const { openCodingSession } = await import("./coding.js");
       coding = await openCodingSession(agent, config, root, !jobs || delegateConflict ? tools : [...tools, jobs.delegate],
@@ -175,13 +180,15 @@ export async function openRuntime(options: Options, config: Connection) {
 
   function clear() {
     // Reset storage even for tools hidden while planning.
+    const previous = agent.state.tools;
     agent.state.tools = tools;
     agent.reset();
+    agent.state.tools = previous;
     cleared = true;
     goal?.clear();
     plan?.command("/plan off");
     coordinator = false;
-    configure();
+    configure(true);
     coding?.reset(agent.state.messages);
   }
 
@@ -265,6 +272,7 @@ export async function openRuntime(options: Options, config: Connection) {
       }
       const summary = answer(branch);
       if (!summary) return "Compaction failed. Conversation retained.";
+      configure(true);
       agent.state.messages = [agent.state.messages[0], { role: "user", content: "Prior conversation summary:\n" + summary, timestamp: Date.now() }];
       coding?.reset(agent.state.messages);
       await persist();

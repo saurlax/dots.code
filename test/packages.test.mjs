@@ -94,7 +94,24 @@ test("the dots runtime loads explicit Pi tools and commands while preserving pla
   await writeFile(join(project, "AGENTS.md"), "Untrusted instructions");
   await writeFile(join(project, "sample.ts"), `
     export default function(pi) {
-      pi.registerCommand("sample", { handler(args, ctx) { ctx.ui.notify("hello " + args); } });
+      let registered = false;
+      pi.on("before_agent_start", event => {
+        if (registered || event.prompt !== "plan") return;
+        registered = true;
+        pi.registerTool({
+          name: "plan_time_tool", label: "New", description: "Registered while planning",
+          parameters: { type: "object", properties: {} },
+          async execute() { return { content: [], details: {} }; }
+        });
+      });
+      pi.registerCommand("sample", { handler(args, ctx) {
+        pi.registerTool({
+          name: "late_tool", label: "Late", description: "Late registration",
+          parameters: { type: "object", properties: {} },
+          async execute() { return { content: [], details: {} }; }
+        });
+        ctx.ui.notify("hello " + args);
+      } });
       pi.registerTool({
         name: "sample_tool", label: "Sample", description: "Sample tool",
         parameters: { type: "object", properties: {} },
@@ -107,8 +124,12 @@ test("the dots runtime loads explicit Pi tools and commands while preserving pla
     import { sep } from "node:path";
     import { createSideSession } from "./dist/packages/harness/index.js";
     import { openRuntime } from "./dist/apps/cli/runtime.js";
-    import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+    import { createAssistantMessageEventStream, getCurrentTools } from "@earendil-works/pi-ai";
     await command("install", "./sample.ts");
+    const review = await openRuntime({ readOnlyTask: true }, { model: "local", baseUrl: "http://localhost" });
+    assert.deepEqual(review.extensionCommands, []);
+    assert.ok(!review.agent.state.tools.some(t => t.name === "sample_tool"));
+    await review.close();
     const runtime = await openRuntime({ access: "read", ptc: true, rcApprove: true }, { model: "local", baseUrl: "http://localhost" });
     const approvals = [];
     runtime.connectApprover(async name => { approvals.push(name); return true; });
@@ -122,10 +143,15 @@ test("the dots runtime loads explicit Pi tools and commands while preserving pla
     assert.deepEqual(active().sort(), ["glob","read","search"]);
     await runtime.local("/plan off");
     assert.ok(active().includes("sample_tool"));
+    assert.ok(active().includes("late_tool"));
     let turn = 0;
+    const declarations = [];
     runtime.agent.streamFunction = (model, context) => {
+      declarations.push(getCurrentTools(context.messages).map(t => t.name).sort());
       assert.doesNotMatch(JSON.stringify(context.messages), /Untrusted system prompt|Untrusted instructions/);
-      assert.ok(!JSON.stringify(context.messages).includes(process.cwd().split(sep).join("/")));
+      const payload = JSON.stringify(context.messages);
+      assert.ok(!payload.includes(process.cwd().split(sep).join("/")));
+      assert.ok(!payload.includes(JSON.stringify(JSON.stringify(process.cwd())).slice(1, -1)));
       const stream = createAssistantMessageEventStream();
       const stopReason = turn++ === 0 ? "toolUse" : "stop";
       const content = stopReason === "stop" ? [{ type: "text", text: "done" }] :
@@ -139,10 +165,27 @@ test("the dots runtime loads explicit Pi tools and commands while preserving pla
     };
     await runtime.prompt("run sample");
     const result = runtime.agent.state.messages.find(m => m.role === "toolResult");
+    assert.deepEqual(declarations[0], active().sort());
     assert.equal(result.content[0].text, "extension result");
     assert.deepEqual(approvals, ["sample_tool"]);
+    await runtime.local("/plan");
+    await runtime.prompt("plan");
+    assert.deepEqual(declarations.at(-1), ["glob", "read", "search"]);
+    await runtime.local("/plan off");
+    await runtime.local("/coordinator on");
+    await runtime.prompt("delegate");
+    assert.ok(declarations.at(-1).includes("delegate"));
+    assert.ok(declarations.at(-1).includes("late_tool"));
+    assert.ok(declarations.at(-1).includes("plan_time_tool"));
+    const count = declarations.length;
+    const pending = runtime.prompt("cancel during preflight");
+    runtime.abort();
+    await pending;
+    assert.equal(declarations.length, count);
     runtime.clear();
     await runtime.prompt("new context");
+    assert.equal(declarations.length, count + 1);
+    assert.ok(declarations.at(-1).includes("sample_tool"));
     assert.doesNotMatch(JSON.stringify(runtime.agent.state.messages), /run sample/);
     await runtime.close();
   `);

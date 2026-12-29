@@ -55,18 +55,20 @@ export function createCommands(agent: Agent, disabled: Set<string>) {
     list: () => Array.from(entries, ([name, { description }]) => ({ name, description })),
     disabled: (text: string) => text.startsWith("/") && unavailable.get(nameOf(text)),
     has: (text: string) => text.startsWith("/") && entries.has(nameOf(text)),
-    async dispatch(text: string, busy: boolean, notify: Notify) {
+    dispatch(text: string, busy: boolean, notify: Notify) {
       const name = nameOf(text);
       const command = entries.get(name);
       if (!command) throw new Error("Unknown extension command: " + name);
       let prompt: string | undefined;
-      await command.handler(text.slice(name.length + 1).trim(), {
+      const done = command.handler(text.slice(name.length + 1).trim(), {
         ui: { notify }, isIdle: () => !busy && !agent.state.isStreaming,
         dots: { submit(value) { prompt = value; } },
       });
       const { run } = command;
       const input = prompt;
-      if (run && input) return () => run(input, notify);
+      // Bundled handlers submit synchronously so the TUI reserves the turn before yielding.
+      if (run && input) return () => Promise.all([done, run(input, notify)]).then(() => {});
+      return done;
     },
   };
 }

@@ -1,12 +1,13 @@
-import type { AgentTool } from "@earendil-works/pi-agent-core";
+import type { Agent, AgentTool } from "@earendil-works/pi-agent-core";
 
-// Pi wraps registered tools. Preserve object identity for read-only workers and PTC.
-const originals = new WeakMap<AgentTool, AgentTool>();
+// Pi rebuilds its wrappers when extensions register tools. Resolve against the
+// session's current registry before sharing host implementations with workers.
+const resolvers = new WeakMap<Agent, () => AgentTool[]>();
 
-export function bindTool(wrapper: AgentTool, original: AgentTool) {
-  originals.set(wrapper, original);
+export function bindTools(agent: Agent, resolve: () => AgentTool[]) {
+  resolvers.set(agent, resolve);
 }
 
-export function originalTool(tool: AgentTool) {
-  return originals.get(tool) ?? tool;
+export function originalTools(agent: Agent) {
+  return resolvers.get(agent)?.() ?? agent.state.tools;
 }
