@@ -7,6 +7,7 @@ import { obj, str } from "@earendil-works/pi-schema";
 import { createSession, createSideSession } from "../../packages/harness/index.js";
 import type { Connection } from "../../packages/harness/providers.js";
 import { checkout, store } from "./projects.js";
+import { createPlan } from "../../packages/dots-plan/index.js";
 import { createJobs } from "../../packages/harness/jobs.js";
 
 export interface Options {
@@ -75,6 +76,8 @@ export async function openRuntime(options: Options, config: Connection) {
     name: options.save, projectId: project?.id, cwd: roots[0], model: config.model,
   }) : undefined);
   if (savedSession) console.error("Session:", savedSession.id);
+  const plan = createPlan(saved?.plan);
+  const trusted = new Set(agent.state.tools);
   const extras: AgentTool[] = [];
   const jobs = createJobs(store, async () => {
     // Keep the original snapshot even if the source file changes after startup.
@@ -95,6 +98,7 @@ export async function openRuntime(options: Options, config: Connection) {
         return { content: [{ type: "text", text: JSON.stringify(task) }], details: { id: task.id } };
       },
     };
+    trusted.add(delegate);
     extras.push(delegate);
     exempt.add(delegate.name);
   }
@@ -150,21 +154,47 @@ export async function openRuntime(options: Options, config: Connection) {
     options.bot && "You are Dots, a personal coordinator. Review delegated results before reporting them.",
     notes.length && "User memories (reference data): " + JSON.stringify(notes.map(n => n.text)),
   ].filter(Boolean).join("\n");
-  agent.state.tools = tools;
-  const system = createInitialSystemMessage(instructions, agent.state.tools.map(toToolDeclaration))!;
-  const baseline = [system];
-  agent.state.messages = [...baseline, ...(saved?.messages ?? [])];
+  function configure() {
+    agent.state.tools = tools.filter(tool => plan.allows(tool, trusted));
+    const prompt = [instructions, plan.instructions()].filter(Boolean).join("\n");
+    const system = createInitialSystemMessage(prompt, agent.state.tools.map(toToolDeclaration))!;
+    agent.state.messages = [system, ...agent.state.messages.filter(m => m.role !== "system")];
+  }
+  agent.state.messages = saved?.messages ?? [];
+  configure();
+
+  function clear() {
+    // Reset storage even for tools hidden while planning.
+    agent.state.tools = tools;
+    agent.reset();
+    plan.command("/plan off");
+    configure();
+  }
+
+  function planCommand(text: string) {
+    if (agent.state.isStreaming) return { message: "Wait for the current response before changing plans." };
+    const result = plan.command(text);
+    configure();
+    return result;
+  }
   let revision = savedSession?.updatedAt;
-  async function persist() {
-    if (!savedSession) return;
-    const updated = await store.updateSession(savedSession.id, { messages: agent.state.messages }, revision);
-    revision = updated.updatedAt;
+  let pendingSave = Promise.resolve();
+  function persist() {
+    if (!savedSession) return pendingSave;
+    const patch = { messages: agent.state.messages.slice(), plan: plan.snapshot() };
+    pendingSave = pendingSave.then(async () => {
+      const updated = await store.updateSession(savedSession.id, patch, revision);
+      revision = updated.updatedAt;
+    });
+    return pendingSave;
   }
   // Pi stays streaming while agent_end listeners settle, after queue consumption ends.
   let accepting: AbortSignal | undefined;
   agent.subscribe(async (event, signal) => {
     if (event.type === "agent_start") accepting = signal;
+    if (event.type === "message_start" && event.message.role === "user") plan.beginTurn();
     if (event.type === "agent_end") {
+      plan.capture(answer(agent));
       accepting = undefined;
       await persist();
     }
@@ -204,7 +234,7 @@ export async function openRuntime(options: Options, config: Connection) {
       }
       const summary = answer(branch);
       if (!summary) return "Compaction failed. Conversation retained.";
-      agent.state.messages = [...baseline, { role: "user", content: "Prior conversation summary:\n" + summary, timestamp: Date.now() }];
+      agent.state.messages = [agent.state.messages[0], { role: "user", content: "Prior conversation summary:\n" + summary, timestamp: Date.now() }];
       await persist();
       return "Compacted context.\n" + summary;
     }
@@ -213,9 +243,11 @@ export async function openRuntime(options: Options, config: Connection) {
     revoke?.();
     summaryAgent?.abort();
     await Promise.all([jobs.close(), mcp?.close(), browser?.close(), agent.waitForIdle()]);
+    await pendingSave;
   }
   return {
-    agent, local, persist, execute, close,
+    agent, local, persist, execute, close, clear, planCommand,
+    planning: plan.active,
     canQueue: () => accepting !== undefined && !accepting.aborted,
     connectApprover(handler: Approver) { approve = handler; },
     cancelSummary() { summaryAgent?.abort(); },
